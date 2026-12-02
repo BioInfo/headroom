@@ -38,7 +38,17 @@ A quiet pace tick appears on fixed windows (Claude/Codex/MiniMax/Kimi) so you ca
 
 ## Install
 
-Requires macOS 14+ and a recent Swift toolchain.
+With [Homebrew](https://brew.sh):
+
+```sh
+brew install --cask bioinfo/tap/headroom
+```
+
+Or download the zip from the [latest release](https://github.com/BioInfo/headroom/releases/latest), unzip it and move Headroom to Applications. You need macOS 14 or later on an Apple silicon Mac. The app is signed and notarized, and it updates itself.
+
+### Build from source
+
+Requires a recent Swift toolchain.
 
 ```sh
 git clone https://github.com/BioInfo/headroom.git
