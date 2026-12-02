@@ -216,6 +216,7 @@ struct GlanceRow: View {
     /// "45m" exhausted-countdown, else the tightest %, else a status word.
     private var reading: (text: String, color: Color) {
         if usage.status == .needsLogin { return ("log in", skin.clay) }
+        if usage.status == .noPlan { return ("no plan", skin.faint) }
         guard let f = metric?.fractionUsed else { return ("—", skin.faint) }
         if let back = ExhaustedReset.countdown(fraction: f, resetAt: metric?.resetAt) {
             return (back, skin.ramp(metric?.severityFraction ?? f))
@@ -366,6 +367,9 @@ struct ProviderCard: View {
                 } else {
                     Text("Couldn't read usage.").font(.caption).foregroundStyle(skin.faint)
                 }
+            case .noPlan:
+                Text("No active plan. Renew it, or turn \(usage.displayName) off in Settings.")
+                    .font(.caption).foregroundStyle(skin.faint).fixedSize(horizontal: false, vertical: true)
             case .ok, .stale:
                 if usage.metrics.isEmpty {
                     Text("No meters reported.").font(.caption).foregroundStyle(skin.faint)
@@ -428,6 +432,7 @@ struct StatusDot: View {
         case .stale:     skin.ramp(.warming)
         case .needsLogin: skin.clay
         case .error:     skin.ramp(.critical)
+        case .noPlan:    skin.faint
         }
     }
     var body: some View { Circle().fill(color).frame(width: 7, height: 7) }

@@ -510,6 +510,11 @@ final class AppModel {
                         stale.status = .stale       // first sighting — could still be a rotation blip
                         current[c.id] = stale
                     }
+                } else if fresh.status == .noPlan {
+                    // The provider said outright the subscription is gone. Re-showing last-good
+                    // here is how MiniMax sat for months on dimmed August numbers after it lapsed.
+                    needsLoginStreak[c.id] = 0
+                    current[c.id] = fresh
                 } else if var stale = lastGood[c.id] {
                     // A non-ok / empty reading (a 401 during Claude token rotation, or an inactive
                     // account's expired stash) must NOT blank the card — re-show last-good, dimmed.

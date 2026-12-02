@@ -120,4 +120,5 @@ public enum Status: String, Codable, Sendable {
     case needsLogin    // no session; user must log in
     case stale         // last good data, refresh failed
     case error         // collector failed
+    case noPlan        // signed in, but the provider reports no active subscription
 }

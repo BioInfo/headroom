@@ -5,6 +5,12 @@ All notable changes to Headroom are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.9] - 2026-12-02
+
+### Fixed
+- **A lapsed MiniMax plan looked like a broken card.** When the coding plan ends, MiniMax still answers the usage call, with "no active token plan subscription" in the body. Headroom read that as a failure and kept showing the last numbers it had, dimmed, for as long as the plan stayed lapsed. The card now says "no plan" and tells you to renew it or turn MiniMax off in Settings.
+- `headroom doctor` lists every collector it runs. The summary line had been missing Grok and OpenCode.
+
 ## [1.6.8] - 2026-11-26
 
 ### Added

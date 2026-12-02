@@ -17,7 +17,8 @@ import Foundation
 ///
 /// Key resolution (LocalKey): Headroom's paste-once keychain entry → `MINIMAX_API_KEY`
 /// env → `~/.minimax-api-key`. No key → `.needsLogin` (paste one in Settings). A
-/// `2049 invalid api key` body also maps to `.needsLogin`; other failures → `.error`.
+/// `2049 invalid api key` body also maps to `.needsLogin`, `2062 no active token plan` to
+/// `.noPlan`; other failures → `.error`.
 public struct MiniMaxCollector: Collector {
     public let id = "minimax"
     public let displayName = "MiniMax"
@@ -68,7 +69,12 @@ public struct MiniMaxCollector: Collector {
         }
         // MiniMax signals auth/business errors in the body with HTTP 200.
         if let sc = resp.base_resp?.status_code, sc != 0 {
-            let status: Status = (sc == 2049) ? .needsLogin : .error   // 2049 = invalid api key
+            let status: Status
+            switch sc {
+            case 2049: status = .needsLogin   // invalid api key
+            case 2062: status = .noPlan       // "no active token plan subscription": the plan lapsed
+            default:   status = .error
+            }
             return ProviderUsage(provider: id, displayName: displayName, plan: "Coding", status: status)
         }
         let general = resp.model_remains?.first { $0.model_name == "general" }

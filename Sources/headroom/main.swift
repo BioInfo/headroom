@@ -35,7 +35,7 @@ switch command {
 case "doctor":
     print("headroom doctor")
     print("  schema: ProviderUsage / Metric / Unit / Status — ok")
-    print("  collectors: claude + codex + minimax + kimi (local/paste), zai (app-context)")
+    print("  collectors: \(headless.map(\.id).joined(separator: " + ")) (headless), zai (app-context)")
     for s in await runHeadlessCollectors() {
         print("  \(s.provider): status=\(s.status.rawValue) plan=\(s.plan ?? "-") meters=\(s.metrics.count)")
         for m in s.metrics {

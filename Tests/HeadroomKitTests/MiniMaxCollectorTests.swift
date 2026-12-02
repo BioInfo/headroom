@@ -37,6 +37,12 @@ private let remainsJSON = #"""
     #expect(usage.status == .needsLogin)
 }
 
+@Test func minimaxLapsedPlanIsNoPlan() throws {
+    let json = #"{"model_remains":null,"base_resp":{"status_code":2062,"status_msg":"no active token plan subscription"}}"#
+    let usage = MiniMaxCollector.parse(Data(json.utf8), id: "minimax", displayName: "MiniMax")
+    #expect(usage.status == .noPlan)
+}
+
 @Test func minimaxBusinessErrorIsError() throws {
     let json = #"{"base_resp":{"status_code":1004,"status_msg":"auth failed"}}"#
     let usage = MiniMaxCollector.parse(Data(json.utf8), id: "minimax", displayName: "MiniMax")
