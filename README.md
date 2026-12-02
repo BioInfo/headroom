@@ -1,18 +1,18 @@
 # Headroom
 
-A native macOS menu-bar app that shows how much of your AI coding subscriptions you have left, across every provider you pay for, in one place.
+A native macOS menu-bar app that shows how much you have left on each of your AI coding subscriptions.
 
 ![Headroom in the menu bar](assets/menubar.png)
 
-Claude, Codex, Grok, GLM (z.ai), MiniMax, Kimi, and OpenCode Go each have their own usage dashboard buried in their own site. Headroom reads the authoritative meter from each one and puts the remaining headroom, plus reset countdowns, in your menu bar. It reads each provider's *own* quota, not a gateway estimate or a cost guess.
+Claude, Codex, Grok, GLM (z.ai), MiniMax, Kimi, and OpenCode Go each have a usage dashboard on their site. Headroom reads each one's usage meter and puts what you have left, plus reset countdowns, in your menu bar.
 
 ![The popover, light and dark](assets/popover.png)
 
-The popover follows your macOS appearance automatically — Light and Dark shown side by side above.
+The popover follows your macOS Light or Dark appearance.
 
 ## Providers
 
-All providers are optional and toggle on/off in Settings. The default set works with zero or near-zero setup.
+All providers are optional and toggle on/off in Settings. The defaults need little or no setup.
 
 | Provider | What it reads | Setup |
 |---|---|---|
@@ -21,20 +21,20 @@ All providers are optional and toggle on/off in Settings. The default set works 
 | **MiniMax** | Coding-plan token windows | Paste your coding-plan key once. |
 | **GLM (z.ai)** | Coding-plan prompt + token limits | A key, or log in once in a browser window. |
 | **Kimi** | Coding-plan quota (5h + plan window) | Paste your coding-plan key once. |
-| **Grok** | SuperGrok / Grok Build weekly credit allowance | None. Reads the Grok CLI's own local token. |
+| **Grok** | SuperGrok / Grok Build weekly credit allowance | None. Reads the Grok CLI's local token. |
 | **OpenCode Go** | Go plan limits (5h + weekly + monthly) | Paste your OpenCode API key once. |
 
 Don't see a tool you pay for? **[Request a provider](https://github.com/BioInfo/headroom/issues/new?template=provider-request.yml).**
 
 ## The menu bar
 
-The shared chef-hat *is* the gauge: it fills bottom-up and warms olive → amber → terracotta → rust as your tightest meter climbs. You choose what it tracks in Settings → Appearance:
+The menu-bar icon is a chef hat gauge. It fills bottom-up and goes olive → amber → terracotta → rust as your tightest meter climbs. You choose what it tracks in Settings → Appearance:
 
 - **Tightest meter** (default): one hat for the hottest window across all enabled providers.
 - **Specific providers (up to 3)**: a multi-metric bar, one hat + % per provider, side by side.
 - **Hat only**: just the hat, no number.
 
-A quiet pace tick appears on fixed windows (Claude/Codex/MiniMax/Kimi) so you can see when you're burning ahead of an even pace.
+On fixed windows (Claude/Codex/MiniMax/Kimi), a small tick shows where an even pace would be, so you can see when you're ahead of it.
 
 ## Install
 
@@ -66,20 +66,20 @@ swift run headroom doctor         # collector health + live readings
 
 ## How it works
 
-- **Local-first.** Claude and Codex read the OAuth token their own CLIs already store. MiniMax/GLM take a key you paste into Headroom's own keychain entry. Nothing is sent anywhere except each provider's own usage endpoint.
-- **Web providers never expose a token.** GLM and Kimi run the dashboard's own usage `fetch` inside a hidden, logged-in `WKWebView`. The session cookie or token stays in the webview; Headroom only ever sees the parsed numbers.
-- **No telemetry, no cloud, no account.** Settings live in `UserDefaults`; usage history is a small local store for the trend view.
-- **Non-destructive refresh.** A failed poll keeps the last good reading (dimmed, "as of <when>") instead of flashing to empty.
+- **Local-first.** Claude and Codex read the OAuth token their own CLIs already store. MiniMax/GLM take a key you paste in, stored in Headroom's keychain entry. Headroom only talks to each provider's usage endpoint.
+- **Web providers never expose a token.** GLM and Kimi run the dashboard's usage `fetch` inside a hidden, logged-in `WKWebView`. The session cookie or token stays in the webview. Headroom sees only the parsed numbers.
+- **No telemetry.** There's no cloud service and no account. Settings live in `UserDefaults`. Usage history is a small local store for the trend view.
+- **Non-destructive refresh.** A failed poll keeps the last good reading, dimmed and marked "as of <when>".
 
 Settings also covers a configurable refresh interval, refresh-on-wake, launch-at-login, and threshold notifications (75/90/95%, off by default).
 
-![Settings — providers, appearance, notifications](assets/settings.png)
+![Settings: providers, appearance, notifications](assets/settings.png)
 
 ## Usage history
 
-A local trend view: per-day token totals from Claude and Codex's own logs, a 30-day utilization sparkline for every provider, an export to CSV or JSON, and a "Resets" timeline of every capped window. All stored locally, never sent anywhere.
+A local trend view: per-day token totals from Claude and Codex logs, a 30-day utilization sparkline for every provider, an export to CSV or JSON, and a "Resets" timeline of every capped window.
 
-![Usage history — trend, heatmap, totals](assets/history.png)
+![Usage history: trend, heatmap, totals](assets/history.png)
 
 ## Architecture
 
@@ -93,4 +93,4 @@ Each provider is one collector conforming to `Collector`, normalizing into a sha
 
 ## License
 
-Code is [MIT](LICENSE). Part of the [Claudelicious](https://github.com/BioInfo/claudelicious) family, the warm cookbook aesthetic for Claude-adjacent tools.
+Code is [MIT](LICENSE). Part of the [Claudelicious](https://github.com/BioInfo/claudelicious) family, a set of Claude tools with a shared cookbook look.
