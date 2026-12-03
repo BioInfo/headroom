@@ -30,6 +30,7 @@ struct HistoryView: View {
             VStack(alignment: .leading, spacing: 18) {
                 header(skin)
                 resetSection(skin)
+                tokenHeader(skin)
                 if loading {
                     ProgressView("Reading local logs…").tint(skin.clay)
                         .frame(maxWidth: .infinity, minHeight: 120)
@@ -41,8 +42,8 @@ struct HistoryView: View {
                     trend(skin)
                     heatmap(skin)
                 }
-                burnPanel(skin)
                 spendPanel(skin)
+                burnPanel(skin)
                 utilizationPanel(skin)
             }
             .padding(18)
@@ -79,11 +80,13 @@ struct HistoryView: View {
         model.historyTokensByProvider[provider] = fresh
     }
 
-    private func header(_ skin: Skin) -> some View {
+    /// The provider picker sits on the section it scopes (tokens, trend, heatmap, spend),
+    /// not in the window header, where it read as filtering Resets too (2026-12-02).
+    private func tokenHeader(_ skin: Skin) -> some View {
         let avail = availableProviders
         return HStack(spacing: 8) {
-            ChefHat().fill(skin.clay).frame(width: 20, height: 20)
-            Text("Usage History").font(.title3.weight(.semibold)).foregroundStyle(skin.ink)
+            Text("\(Prefs.displayName(tokenProvider)) usage").font(.headline).foregroundStyle(skin.ink)
+            Text("tokens and spend from local logs").font(.caption).foregroundStyle(skin.faint)
             Spacer()
             if avail.count > 1 {
                 Picker("", selection: $tokenProvider) {
@@ -91,8 +94,15 @@ struct HistoryView: View {
                 }
                 .pickerStyle(.segmented).labelsHidden().fixedSize()
             }
-            Text("\(Prefs.displayName(tokenProvider)) tokens · from local logs")
-                .font(.caption).foregroundStyle(skin.faint)
+        }
+        .padding(.top, 4)
+    }
+
+    private func header(_ skin: Skin) -> some View {
+        HStack(spacing: 8) {
+            ChefHat().fill(skin.clay).frame(width: 20, height: 20)
+            Text("Usage History").font(.title3.weight(.semibold)).foregroundStyle(skin.ink)
+            Spacer()
             Menu {
                 Button("Export CSV…") { export(.csv) }
                 Button("Export JSON…") { export(.json) }
@@ -214,7 +224,7 @@ struct HistoryView: View {
 
     private func heatmap(_ skin: Skin) -> some View {
         let cal = Calendar.current
-        let byDay = Dictionary(uniqueKeysWithValues: days.map { (cal.startOfDay(for: $0.day), $0.tokens) })
+        let byDay = Dictionary(days.map { (cal.startOfDay(for: $0.day), $0.tokens) }, uniquingKeysWith: +)
         let peak = max(days.map(\.tokens).max() ?? 1, 1)
         // 26 weeks back, aligned to weeks (column = week, row = weekday 0=Sun..6=Sat).
         let weeks = 26
@@ -403,7 +413,10 @@ struct HistoryView: View {
     /// carte" number — never a bill, and labeled so. Reads the warm cache only (AppModel
     /// scans off-main); before the first cold scan lands it shows a quiet scanning note.
     private func spendPanel(_ skin: Skin) -> some View {
-        let ids = SpendUsage.providers.map(\.id).filter { model.spendSummaries[$0] != nil }
+        // Follow the provider picker; fall back to every provider only if the picked one
+        // has no spend source.
+        let all = SpendUsage.providers.map(\.id).filter { model.spendSummaries[$0] != nil }
+        let ids = all.contains(tokenProvider) ? [tokenProvider] : all
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("Spend — estimated").font(.subheadline.weight(.semibold)).foregroundStyle(skin.ink2)
@@ -542,7 +555,7 @@ struct HistoryView: View {
     private func contiguous(days n: Int) -> [TokenDay] {
         let cal = Calendar.current
         let today = cal.startOfDay(for: Date())
-        let byDay = Dictionary(uniqueKeysWithValues: days.map { (cal.startOfDay(for: $0.day), $0.tokens) })
+        let byDay = Dictionary(days.map { (cal.startOfDay(for: $0.day), $0.tokens) }, uniquingKeysWith: +)
         return (0..<n).reversed().map { i -> TokenDay in
             let d = cal.date(byAdding: .day, value: -i, to: today)!
             return TokenDay(day: d, tokens: byDay[d] ?? 0)

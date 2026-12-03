@@ -58,7 +58,7 @@ public struct SpendScanCache: Codable, Sendable, Equatable {
         // resolves the same way every scan.
         for (_, f) in files.sorted(by: { $0.key < $1.key }) {
             for rec in f.recs {
-                let day = Date(timeIntervalSince1970: rec.day)
+                let day = TokenScanCache.localDay(rec.day)
                 guard day >= windowStart else { continue }
                 if let h = rec.h { guard seen.insert(h).inserted else { continue } }
                 guard f.models.indices.contains(rec.m) else { continue }

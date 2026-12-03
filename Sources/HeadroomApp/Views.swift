@@ -138,7 +138,31 @@ struct MenuContent: View {
         }
         .padding(14)
         .frame(width: 320)
+        .fixedSize(horizontal: false, vertical: true)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
         .background(skin.bg)
+        .background(PopoverFitter(height: contentHeight))
+    }
+
+    @State private var contentHeight: CGFloat = 0
+}
+
+/// A `.window`-style `MenuBarExtra` grows with its content but never shrinks: toggling full
+/// cards → Overview left the 881 pt window in place with the short content low inside it,
+/// floating mid-screen (2026-12-02). This refits the hosting window to the content height,
+/// keeping the top edge pinned under the menu bar.
+struct PopoverFitter: NSViewRepresentable {
+    var height: CGFloat
+    func makeNSView(context: Context) -> NSView { NSView() }
+    func updateNSView(_ view: NSView, context: Context) {
+        let h = height
+        DispatchQueue.main.async {
+            guard h > 0, let win = view.window else { return }
+            let content = win.contentRect(forFrameRect: win.frame)
+            guard abs(content.height - h) > 0.5 else { return }
+            let target = NSRect(x: content.minX, y: content.maxY - h, width: content.width, height: h)
+            win.setFrame(win.frameRect(forContentRect: target), display: true)
+        }
     }
 }
 

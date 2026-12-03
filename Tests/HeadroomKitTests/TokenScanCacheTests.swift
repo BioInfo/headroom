@@ -113,3 +113,24 @@ struct TokenScanCacheTests {
         #expect(cache.files.count == 1)
     }
 }
+
+/// 2026-12-02 crash: the Charts view trapped in `Dictionary(uniqueKeysWithValues:)` because
+/// files cached under another UTC offset stored a day's midnight as 23:00 the prior evening,
+/// giving one calendar day two keys.
+@Suite("Token scan cache: time-zone drift")
+struct TokenScanCacheZoneDriftTests {
+    @Test func midnightFromAnotherOffsetMergesIntoOneLocalDay() {
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: Date())
+        let shiftedEast = today.addingTimeInterval(-3600).timeIntervalSince1970   // 23:00 prior evening
+        let shiftedWest = today.addingTimeInterval(3600).timeIntervalSince1970    // 01:00
+        let cache = TokenScanCache(files: [
+            "/a.jsonl": .init(mtime: 1, size: 1, recs: [.init(day: today.timeIntervalSince1970, t: 10)]),
+            "/b.jsonl": .init(mtime: 1, size: 1, recs: [.init(day: shiftedEast, t: 5)]),
+            "/c.jsonl": .init(mtime: 1, size: 1, recs: [.init(day: shiftedWest, t: 2)]),
+        ])
+        let merged = cache.merged(windowStart: .distantPast)
+        #expect(merged.count == 1)
+        #expect(merged[today] == 17)
+    }
+}

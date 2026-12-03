@@ -5,6 +5,13 @@ All notable changes to Headroom are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.10] - 2026-12-02
+
+### Fixed
+- **The Charts button crashed Headroom.** If your Mac was on another time zone while Headroom read your Claude or Codex logs, some days were saved twice, an hour apart, and the Usage History window crashed on the repeat. Those entries now count as one day, so the totals are right too.
+- **The popover could open halfway down the screen.** After switching from full cards to the one-line overview, the popover kept its old height and the content sat low inside it. It now shrinks to fit and stays under the menu bar icon.
+- **The Claude/Codex switch in Usage History did nothing to Spend.** It now sits above the section it controls, and Spend shows only the provider you picked.
+
 ## [1.6.9] - 2026-12-02
 
 ### Fixed

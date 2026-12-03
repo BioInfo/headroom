@@ -61,12 +61,21 @@ public struct TokenScanCache: Codable, Sendable, Equatable {
         var out: [Date: Int] = [:]
         for (_, f) in files {
             for rec in f.recs {
-                let day = Date(timeIntervalSince1970: rec.day)
+                let day = Self.localDay(rec.day)
                 guard day >= windowStart else { continue }
                 out[day, default: 0] += rec.t
             }
         }
         return out
+    }
+
+    /// Re-key a cached "local midnight at parse time" to local midnight now. A file parsed
+    /// under another UTC offset (travel) stored that day's midnight as e.g. 23:00 the prior
+    /// evening here; taken raw, one calendar day got two keys, which split totals and
+    /// trapped the history chart's `uniqueKeysWithValues`. Noon of the stored midnight is
+    /// inside the intended day for any offset gap under 12 h.
+    public static func localDay(_ storedMidnight: Double, calendar: Calendar = .current) -> Date {
+        calendar.startOfDay(for: Date(timeIntervalSince1970: storedMidnight + 12 * 3600))
     }
 
     /// Collapse a file's `(when, tokens)` hits into one `Rec` per local day.
