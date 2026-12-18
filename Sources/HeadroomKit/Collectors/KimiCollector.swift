@@ -25,7 +25,7 @@ import Foundation
 public struct KimiCollector: Collector {
     public let id = "kimi"
     public let displayName = "Kimi"
-    public let cadence: RefreshCadence = .relaxed   // remote API call
+    public let cadence: RefreshCadence = .relaxed  // remote API call
 
     /// Keychain service for the pasted API key (Headroom-owned).
     /// Renamed from `Headroom-kimi-token` when the session-JWT path was retired — the old
@@ -64,7 +64,15 @@ public struct KimiCollector: Collector {
 
         let (data, response) = try await session.data(for: request(usagesURL, key: key))
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-        if code == 401 || code == 403 { return needsLogin(plan: "Coding") }   // revoked / wrong key
+        if code == 429 {
+            var held = ProviderUsage(provider: id, displayName: displayName, status: .error)
+            held.retryAfter = RateLimitBackoff.until(
+                statusCode: code,
+                retryAfter: (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Retry-After"),
+                now: Date())
+            return held
+        }
+        if code == 401 || code == 403 { return needsLogin(plan: "Coding") }  // revoked / wrong key
         guard code == 200 else {
             return ProviderUsage(provider: id, displayName: displayName, status: .error)
         }
@@ -91,37 +99,67 @@ public struct KimiCollector: Collector {
         guard !metrics.isEmpty else {
             return ProviderUsage(provider: id, displayName: displayName, status: .error)
         }
-        return ProviderUsage(provider: id, displayName: displayName, plan: plan,
-                             metrics: metrics, status: .ok)
+        return ProviderUsage(
+            provider: id, displayName: displayName, plan: plan,
+            metrics: metrics, status: .ok)
     }
 
     // MARK: - response shapes
 
     /// `GET /coding/v1/usages`. Flat, unlike the old billing RPC's `usages[]` envelope.
     struct UsagesResponse: Decodable {
-        let usage: Detail?          // plan-period cap
-        let limits: [Limit]?        // rolling sub-windows (the 5h)
+        let usage: Detail?  // plan-period cap
+        let limits: [Limit]?  // rolling sub-windows (the 5h)
         let authentication: Authentication?
+        let usages: Usages?
 
         var metrics: [Metric] {
             var out: [Metric] = []
             for lim in (limits ?? []) {
                 guard let d = lim.detail, let pct = d.usedPercent else { continue }
                 let dur = lim.window?.seconds
-                let label = (dur == 18000) ? "5h window"
-                          : (dur.map { "\(Int($0 / 3600))h window" } ?? "window")
-                out.append(Metric(label: label, percentUsed: pct, unit: .percent,
-                                  resetAt: ClaudeCollector.parseISO(d.resetTime), windowDuration: dur))
+                let label =
+                    (dur == 18000)
+                    ? "5h window"
+                    : (dur.map { "\(Int($0 / 3600))h window" } ?? "window")
+                out.append(
+                    Metric(
+                        label: label, percentUsed: pct, unit: .percent,
+                        resetAt: ClaudeCollector.parseISO(d.resetTime), windowDuration: dur))
             }
             if let d = usage, let pct = d.usedPercent {
-                out.append(Metric(label: "Plan window", percentUsed: pct, unit: .percent,
-                                  resetAt: ClaudeCollector.parseISO(d.resetTime)))
+                let reset = ClaudeCollector.parseISO(d.resetTime)
+                // The server names its 7-day window; trust it only when it ends with the plan window.
+                var dur: TimeInterval?
+                if let reset, let r7 = ClaudeCollector.parseISO(usages?.limit7d?.resetTime),
+                    abs(r7.timeIntervalSince(reset)) <= 120
+                {
+                    dur = 604800
+                }
+                out.append(
+                    Metric(
+                        label: "Plan window", percentUsed: pct, unit: .percent,
+                        resetAt: reset, windowDuration: dur))
             }
             return out
         }
     }
-    struct Authentication: Decodable { let method: String?; let scope: String? }
-    struct Limit: Decodable { let window: Window?; let detail: Detail? }
+    struct Usages: Decodable {
+        let limit7d: Reset?
+        enum CodingKeys: String, CodingKey { case limit7d = "limit_7d" }
+    }
+    struct Reset: Decodable {
+        let resetTime: String?
+        enum CodingKeys: String, CodingKey { case resetTime = "reset_time" }
+    }
+    struct Authentication: Decodable {
+        let method: String?
+        let scope: String?
+    }
+    struct Limit: Decodable {
+        let window: Window?
+        let detail: Detail?
+    }
     struct Window: Decodable {
         let duration: Double?
         let timeUnit: String?
@@ -130,9 +168,9 @@ public struct KimiCollector: Collector {
             switch timeUnit {
             case "TIME_UNIT_SECOND": return duration
             case "TIME_UNIT_MINUTE": return duration * 60
-            case "TIME_UNIT_HOUR":   return duration * 3600
-            case "TIME_UNIT_DAY":    return duration * 86400
-            default:                  return duration * 60   // server uses minutes for the 5h window
+            case "TIME_UNIT_HOUR": return duration * 3600
+            case "TIME_UNIT_DAY": return duration * 86400
+            default: return duration * 60  // server uses minutes for the 5h window
             }
         }
     }

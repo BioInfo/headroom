@@ -105,7 +105,7 @@ struct MenuContent: View {
                                  refreshing: model.isRefreshing,
                                  canWebLogin: model.loginWebView(for: usage.provider) != nil,
                                  canKey: model.keyService(for: usage.provider) != nil,
-                                 peak: model.peakHoursActive && usage.provider.hasPrefix("claude"),
+                                 peak: model.peakStatus(for: usage.provider),
                                  claudeSwitch: model.claudeSwitchInfo(for: usage.provider),
                                  signedOut: model.isClaudeAccountSignedOut(usage.provider),
                                  onLogin: {
@@ -298,9 +298,9 @@ struct ProviderCard: View {
     var refreshing: Bool = false
     var canWebLogin: Bool = false
     var canKey: Bool = false
-    /// Claude's peak-hours window is active (and the user opted in) — warm the card so it
-    /// reads as "busier than usual right now," matching the menu-bar flame.
-    var peak: Bool = false
+    /// Set while the provider is in a published peak window (and the user opted in): warms
+    /// the card and shows a flame, matching the menu-bar flame.
+    var peak: PeakStatus? = nil
     /// For a Claude account card: the switch label + whether it's the live account. nil for
     /// other cards (and before the second Claude account exists). Drives the header Active/Switch chip.
     var claudeSwitch: (label: String, isActive: Bool)? = nil
@@ -347,10 +347,10 @@ struct ProviderCard: View {
                     .fixedSize()
                     .help("This is the live Claude account for the CLI")
             }
-            if peak {
+            if let peak {
                 Image(systemName: "flame.fill")
                     .font(.caption2).foregroundStyle(skin.ramp(.pressing))
-                    .help("Peak hours · \(PeakHours.windowLabel)")
+                    .help(PeakSchedule.helpText(for: usage.provider, peak, timeZone: .current, locale: .current))
                     .accessibilityLabel("Peak hours")
             }
             Spacer(minLength: 4)
@@ -411,11 +411,11 @@ struct ProviderCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(peak ? skin.ramp(.warming).opacity(0.07) : skin.card)
+                .fill(peak != nil ? skin.ramp(.warming).opacity(0.07) : skin.card)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .strokeBorder(peak ? skin.ramp(.pressing).opacity(0.45) : skin.edge, lineWidth: 1)
+                .strokeBorder(peak != nil ? skin.ramp(.pressing).opacity(0.45) : skin.edge, lineWidth: 1)
         )
         .shadow(color: .black.opacity(0.05), radius: 1.5, y: 1)
     }

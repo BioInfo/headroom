@@ -21,6 +21,7 @@ enum ProviderInfo {
         case "kimi":    s = "https://www.kimi.com/code/console"
         case "grok":    s = "https://grok.com"
         case "opencode": s = "https://opencode.ai/auth"
+        case "mistral": s = "https://admin.mistral.ai/organization/billing"
         default:        s = nil
         }
         return s.flatMap(URL.init(string:))
@@ -41,6 +42,7 @@ enum ProviderInfo {
         case "kimi":    return "K"
         case "grok":    return "R"   // gRok (G is taken by GLM, X by Codex)
         case "opencode": return "O"
+        case "mistral": return "M"   // shares M with MiniMax; the tier color tells them apart
         default:        return String(id.prefix(1)).uppercased()
         }
     }
@@ -57,6 +59,7 @@ enum ProviderInfo {
         case "kimi":    return skin.ramp(.warming)    // clay-amber
         case "grok":    return skin.clay              // graphite-taupe (xAI reads dark; clay is our neutral)
         case "opencode": return skin.ink2
+        case "mistral": return skin.ramp(.pressing)
         default:        return skin.clay
         }
     }

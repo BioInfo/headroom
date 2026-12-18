@@ -91,11 +91,11 @@ final class Prefs {
     /// The BASE providers Headroom knows about, in display order. Extra Claude accounts are
     /// dynamic (`claude-acct-<label>`, discovered from stashes) and appended by callers via
     /// `AppModel.discoveredClaudeIDs` — they are not part of this fixed set.
-    static let allProviderIDs = ["claude", "codex", "minimax", "zai", "kimi", "grok", "opencode"]
+    static let allProviderIDs = ["claude", "codex", "minimax", "zai", "kimi", "grok", "opencode", "mistral"]
     /// On by default: every base provider. Local-creds ones (Claude/Codex) work with zero
     /// setup; key/token ones (MiniMax/GLM/Kimi) show a one-line "add a key" prompt until
     /// pasted — the discoverable funnel, consistent across all paste providers.
-    static let defaultEnabled: Set<String> = ["claude", "codex", "minimax", "zai", "kimi", "grok", "opencode"]
+    static let defaultEnabled: Set<String> = ["claude", "codex", "minimax", "zai", "kimi", "grok", "opencode", "mistral"]
 
     @ObservationIgnored private let d = UserDefaults.standard
 
@@ -154,8 +154,7 @@ final class Prefs {
     var popoverCompact: Bool          { didSet { d.set(popoverCompact, forKey: "popoverCompact") } }
     var checkProviderStatus: Bool     { didSet { d.set(checkProviderStatus, forKey: "checkProviderStatus") } }
     var hasOnboarded: Bool            { didSet { d.set(hasOnboarded, forKey: "hasOnboarded") } }
-    /// Peak-hours indicator (Claude's busy weekday window — see `PeakHours`). Opt-in
-    /// because the window is an inferred heuristic, not a published cap.
+    /// Peak-hours indicator (published peak windows, see `PeakSchedule`). Opt-in.
     var showPeakHours: Bool           { didSet { d.set(showPeakHours, forKey: "showPeakHours") } }
     /// When peak hours are shown, also put a flame in the menu bar (vs. only highlighting
     /// the card in the popover).
@@ -212,6 +211,11 @@ final class Prefs {
             d.set(Array(enabledProviders), forKey: "enabledProviders")
             d.set(true, forKey: "migratedOpenCode")
         }
+        if !d.bool(forKey: "migratedMistral") {
+            enabledProviders.insert("mistral")
+            d.set(Array(enabledProviders), forKey: "enabledProviders")
+            d.set(true, forKey: "migratedMistral")
+        }
     }
 
     /// The scheme a view should skin with: the pinned appearance, or the passed system
@@ -239,6 +243,7 @@ final class Prefs {
         case "kimi":    return "Kimi"
         case "grok":    return "Grok"
         case "opencode": return "OpenCode Go"
+        case "mistral": return "Mistral"
         default:        return id.capitalized
         }
     }
@@ -263,6 +268,7 @@ final class Prefs {
         case "minimax":         return .key          // paste-once API key
         case "kimi":            return .key          // paste-once coding-plan API key
         case "opencode":        return .key          // paste-once OpenCode API key
+        case "mistral":         return .key          // paste-once Mistral API key
         case "zai":             return .web          // pasted key (primary) OR browser login (fallback)
         default:                return .key
         }
@@ -283,6 +289,8 @@ final class Prefs {
             return "Paste your Kimi coding-plan key (sk-…), from kimi.com → Code → API keys. No browser login needed, and it does not expire. (Earlier builds asked for a DevTools session token; that one died every 30 days.)"
         case "opencode":
             return "Paste your OpenCode API key, from opencode.ai → workspace → API keys. Reads the Go plan's 5-hour, weekly and monthly limits."
+        case "mistral":
+            return "Paste a Mistral API key from an org-admin account (admin.mistral.ai → API keys). Reads the plan's included API and Vibe credit for the billing period."
         default:
             return nil
         }

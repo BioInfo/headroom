@@ -16,7 +16,7 @@ import Foundation
 public struct OpenCodeCollector: Collector {
     public let id = "opencode"
     public let displayName = "OpenCode Go"
-    public let cadence: RefreshCadence = .relaxed   // remote API call
+    public let cadence: RefreshCadence = .relaxed  // remote API call
 
     /// Keychain service for the pasted API key (Headroom-owned).
     public static let keyService = "Headroom-opencode-key"
@@ -32,9 +32,10 @@ public struct OpenCodeCollector: Collector {
 
     private func resolveToken() -> String? {
         if let tokenOverride { return tokenOverride }
-        return LocalKey.resolve(storedService: Self.keyService,
-                                envNames: ["OPENCODE_API_KEY", "OPENCODE_GO_API_KEY"],
-                                filePaths: [])
+        return LocalKey.resolve(
+            storedService: Self.keyService,
+            envNames: ["OPENCODE_API_KEY", "OPENCODE_GO_API_KEY"],
+            filePaths: [])
     }
 
     public func collect() async throws -> ProviderUsage {
@@ -44,6 +45,14 @@ public struct OpenCodeCollector: Collector {
         req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         let (data, response) = try await session.data(for: req)
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if code == 429 {
+            var held = ProviderUsage(provider: id, displayName: displayName, plan: "Go", status: .error)
+            held.retryAfter = RateLimitBackoff.until(
+                statusCode: code,
+                retryAfter: (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Retry-After"),
+                now: Date())
+            return held
+        }
         if code == 401 || code == 403 { return needsLogin(plan: "Go") }
         guard code == 200 else {
             return ProviderUsage(provider: id, displayName: displayName, plan: "Go", status: .error)
@@ -53,14 +62,17 @@ public struct OpenCodeCollector: Collector {
 
     static func parse(_ data: Data, id: String, displayName: String) -> ProviderUsage {
         guard let resp = try? JSONDecoder().decode(Response.self, from: data),
-              let u = resp.usage else {
+            let u = resp.usage
+        else {
             return ProviderUsage(provider: id, displayName: displayName, plan: "Go", status: .error)
         }
         var metrics: [Metric] = []
         func add(_ w: Window?, _ label: String, _ dur: TimeInterval) {
             guard let w, let pct = w.percent else { return }
-            metrics.append(Metric(label: label, percentUsed: pct, unit: .percent,
-                                  resetAt: ClaudeCollector.parseISO(w.resetsAt), windowDuration: dur))
+            metrics.append(
+                Metric(
+                    label: label, percentUsed: pct, unit: .percent,
+                    resetAt: ClaudeCollector.parseISO(w.resetsAt), windowDuration: dur))
         }
         add(u.rolling, "5h window", 5 * 3600)
         add(u.weekly, "Weekly", 7 * 86400)
@@ -68,11 +80,20 @@ public struct OpenCodeCollector: Collector {
         guard !metrics.isEmpty else {
             return ProviderUsage(provider: id, displayName: displayName, plan: "Go", status: .error)
         }
-        return ProviderUsage(provider: id, displayName: displayName, plan: "Go",
-                             metrics: metrics, status: .ok)
+        return ProviderUsage(
+            provider: id, displayName: displayName, plan: "Go",
+            metrics: metrics, status: .ok)
     }
 
     struct Response: Decodable { let usage: Usage? }
-    struct Usage: Decodable { let rolling: Window?; let weekly: Window?; let monthly: Window? }
-    struct Window: Decodable { let status: String?; let percent: Double?; let resetsAt: String? }
+    struct Usage: Decodable {
+        let rolling: Window?
+        let weekly: Window?
+        let monthly: Window?
+    }
+    struct Window: Decodable {
+        let status: String?
+        let percent: Double?
+        let resetsAt: String?
+    }
 }

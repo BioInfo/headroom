@@ -3,17 +3,22 @@ import Foundation
 /// The normalized shape every collector produces. The whole app is a renderer over `[ProviderUsage]`.
 public struct ProviderUsage: Codable, Sendable, Identifiable {
     public var id: String { provider }
-    public let provider: String          // "zai", "claude", "codex", ...
-    public let displayName: String       // "GLM (z.ai)"
-    public var account: String?          // email / org label
-    public var plan: String?             // "pro", "Max", "Coding Plan"
+    public let provider: String  // "zai", "claude", "codex", ...
+    public let displayName: String  // "GLM (z.ai)"
+    public var account: String?  // email / org label
+    public var plan: String?  // "pro", "Max", "Coding Plan"
     public var metrics: [Metric]
     public var status: Status
     public var lastUpdated: Date
+    /// Set when the provider answered 429: don't poll it again before this. Synthesized Codable
+    /// decodes it as absent in old readings and omits it when nil, so non-429 rows encode unchanged.
+    public var retryAfter: Date?
 
-    public init(provider: String, displayName: String, account: String? = nil,
-                plan: String? = nil, metrics: [Metric] = [], status: Status = .ok,
-                lastUpdated: Date = Date()) {
+    public init(
+        provider: String, displayName: String, account: String? = nil,
+        plan: String? = nil, metrics: [Metric] = [], status: Status = .ok,
+        lastUpdated: Date = Date()
+    ) {
         self.provider = provider
         self.displayName = displayName
         self.account = account
@@ -27,10 +32,10 @@ public struct ProviderUsage: Codable, Sendable, Identifiable {
 /// One gauge. `limit == nil` means the provider exposes use but no cap.
 public struct Metric: Codable, Sendable, Identifiable {
     public var id: String { label }
-    public let label: String             // "5h window", "weekly", "tokens"
+    public let label: String  // "5h window", "weekly", "tokens"
     public let used: Double?
     public let limit: Double?
-    public let percentUsed: Double?      // 0...100, when the provider gives it directly
+    public let percentUsed: Double?  // 0...100, when the provider gives it directly
     public let unit: Unit
     public let resetAt: Date?
     /// Length of the rolling window in seconds, when the provider has a fixed one
@@ -44,10 +49,12 @@ public struct Metric: Codable, Sendable, Identifiable {
     /// from gauges/tightest/notifications/history (you can't run out of infinite headroom).
     public let unlimited: Bool
 
-    public init(label: String, used: Double? = nil, limit: Double? = nil,
-                percentUsed: Double? = nil, unit: Unit, resetAt: Date? = nil,
-                windowDuration: TimeInterval? = nil, authoritative: Bool = true,
-                unlimited: Bool = false) {
+    public init(
+        label: String, used: Double? = nil, limit: Double? = nil,
+        percentUsed: Double? = nil, unit: Unit, resetAt: Date? = nil,
+        windowDuration: TimeInterval? = nil, authoritative: Bool = true,
+        unlimited: Bool = false
+    ) {
         self.label = label
         self.used = used
         self.limit = limit
@@ -81,7 +88,8 @@ public struct Metric: Codable, Sendable, Identifiable {
     /// reading. nil too early in the window to extrapolate, or for meters with no window.
     public func pace(asOf now: Date = Date()) -> Pace? {
         guard let reset = resetAt, let dur = windowDuration, dur > 0,
-              let used = fractionUsed else { return nil }
+            let used = fractionUsed
+        else { return nil }
         let start = reset.addingTimeInterval(-dur)
         let elapsed = min(max(now.timeIntervalSince(start) / dur, 0), 1)
         guard elapsed >= PaceStatus.minElapsed else { return nil }  // too little of the window has passed
@@ -116,9 +124,9 @@ public enum Unit: String, Codable, Sendable {
 }
 
 public enum Status: String, Codable, Sendable {
-    case ok            // data is fresh and authoritative
-    case needsLogin    // no session; user must log in
-    case stale         // last good data, refresh failed
-    case error         // collector failed
-    case noPlan        // signed in, but the provider reports no active subscription
+    case ok  // data is fresh and authoritative
+    case needsLogin  // no session; user must log in
+    case stale  // last good data, refresh failed
+    case error  // collector failed
+    case noPlan  // signed in, but the provider reports no active subscription
 }

@@ -71,3 +71,20 @@ private let kimiUsagesJSON = """
     #expect(usage.metrics[0].percentUsed == 0)
     #expect(usage.metrics[1].percentUsed == 0)
 }
+
+/// The live response (2026-12-17) carries `usages.limit_7d`, whose reset equals the
+/// plan `usage.resetTime`, so the plan window is 7 days and gets a duration (pace + kimi.weekly).
+@Test func kimiPlanWindowGetsSevenDaysFromLimit7d() throws {
+    let live = #"{"usage":{"limit":"100","used":"2","remaining":"98","resetTime":"2026-12-22T15:07:27.898421Z"},"limits":[{"window":{"duration":300,"timeUnit":"TIME_UNIT_MINUTE"},"detail":{"limit":"100","used":"1","remaining":"99","resetTime":"2026-12-17T20:07:27.898421Z"}}],"usages":{"limit_5h":{"used_ratio":0.0083,"reset_time":"2026-12-17T20:07:28Z"},"limit_7d":{"used_ratio":0.0239,"reset_time":"2026-12-22T15:07:27Z"}}}"#
+    let usage = KimiCollector.parse(Data(live.utf8), id: "kimi", displayName: "Kimi", plan: "Allegretto")
+    let plan = try #require(usage.metrics.first { $0.label == "Plan window" })
+    #expect(plan.windowDuration == 604800)
+}
+
+/// A `limit_7d` whose reset does not match the plan window says nothing about the plan's length.
+@Test func kimiPlanWindowIgnoresMismatchedLimit7d() throws {
+    let other = #"{"usage":{"limit":"100","used":"2","resetTime":"2026-12-22T15:07:27.898421Z"},"limits":[],"usages":{"limit_7d":{"used_ratio":0.02,"reset_time":"2026-12-25T15:07:27Z"}}}"#
+    let usage = KimiCollector.parse(Data(other.utf8), id: "kimi", displayName: "Kimi", plan: nil)
+    let plan = try #require(usage.metrics.first { $0.label == "Plan window" })
+    #expect(plan.windowDuration == nil)
+}

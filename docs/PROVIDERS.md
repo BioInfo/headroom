@@ -131,6 +131,13 @@ DevTools spike on a logged-in AI Studio session (2026-06-14) confirmed there is 
 - **Dead ends:** `/zen/v1/usage` and `/zen/go/v1/balance` return 404.
 - **Plan label:** not in the response; the card shows `Go` (Go and Go Plus read the same).
 
+## Mistral — `mistral`  ✅ BUILT 2026-12-02 (browser-free, API key)
+
+- **Endpoint:** `GET https://api.mistral.ai/v1/billing/budget`, `Authorization: Bearer <Mistral API key>`. Documented beta Billing API; needs the `see_org_inference_usage` permission (an org-admin key has it). `/v1/billing/subscription` returns `{"plan_name":"INDIVIDUAL","payg_enabled":false,…}`.
+- **Response:** `api_budget` and `vibe_budget`, each `{"usage_percentage":0.0265,"initial_budget":30.0,"currency":"USD","reset_at":"…Z","payg_enabled":false}`. `usage_percentage` is 0-100 (0.0265 = 0.0265%, about $0.008 of $30), checked against known spend.
+- **Not covered:** prepaid promo credit (Billing page "Credits") has no API; the card shows the plan's included monthly budget only. Per-key spend for the gateway key is in LiteLLM `/key/info`.
+- **Dead ends:** `/v1/usage`, `/v1/billing`, `/v1/credits`, `/v1/balance` return 404.
+
 ## Service status pages (live health, not usage)  ✅ CAPTURED 2026-06-14
 
 Separate from usage: the public Atlassian Statuspage feeds power the Down/Degraded card pill

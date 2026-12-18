@@ -22,7 +22,7 @@ import Foundation
 public struct MiniMaxCollector: Collector {
     public let id = "minimax"
     public let displayName = "MiniMax"
-    public let cadence: RefreshCadence = .relaxed   // remote API call
+    public let cadence: RefreshCadence = .relaxed  // remote API call
 
     /// Keychain service for the user's pasted MiniMax key (Headroom-owned, never MiniMax's store).
     public static let keyService = "Headroom-minimax-key"
@@ -55,6 +55,14 @@ public struct MiniMaxCollector: Collector {
 
         let (data, response) = try await session.data(for: req)
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if code == 429 {
+            var held = ProviderUsage(provider: id, displayName: displayName, status: .error)
+            held.retryAfter = RateLimitBackoff.until(
+                statusCode: code,
+                retryAfter: (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Retry-After"),
+                now: Date())
+            return held
+        }
         guard code == 200 else {
             return ProviderUsage(provider: id, displayName: displayName, status: .error)
         }
@@ -71,17 +79,19 @@ public struct MiniMaxCollector: Collector {
         if let sc = resp.base_resp?.status_code, sc != 0 {
             let status: Status
             switch sc {
-            case 2049: status = .needsLogin   // invalid api key
-            case 2062: status = .noPlan       // "no active token plan subscription": the plan lapsed
-            default:   status = .error
+            case 2049: status = .needsLogin  // invalid api key
+            case 2062: status = .noPlan  // "no active token plan subscription": the plan lapsed
+            default: status = .error
             }
             return ProviderUsage(provider: id, displayName: displayName, plan: "Coding", status: status)
         }
-        let general = resp.model_remains?.first { $0.model_name == "general" }
+        let general =
+            resp.model_remains?.first { $0.model_name == "general" }
             ?? resp.model_remains?.first
         let metrics = general?.metrics ?? []
-        return ProviderUsage(provider: id, displayName: displayName, plan: "Coding",
-                             metrics: metrics, status: .ok)
+        return ProviderUsage(
+            provider: id, displayName: displayName, plan: "Coding",
+            metrics: metrics, status: .ok)
     }
 
     // MARK: - response shape (api.minimax.io/v1/token_plan/remains)
@@ -90,18 +100,21 @@ public struct MiniMaxCollector: Collector {
         let model_remains: [ModelRemain]?
         let base_resp: BaseResp?
     }
-    struct BaseResp: Decodable { let status_code: Int?; let status_msg: String? }
+    struct BaseResp: Decodable {
+        let status_code: Int?
+        let status_msg: String?
+    }
 
     struct ModelRemain: Decodable {
         let model_name: String?
         // 5-hour rolling interval
-        let start_time: Double?                       // epoch ms
-        let end_time: Double?                         // epoch ms — interval reset
+        let start_time: Double?  // epoch ms
+        let end_time: Double?  // epoch ms — interval reset
         let current_interval_remaining_percent: Double?
         let current_interval_status: Int?
         // weekly window
         let weekly_start_time: Double?
-        let weekly_end_time: Double?                  // epoch ms — weekly reset
+        let weekly_end_time: Double?  // epoch ms — weekly reset
         let current_weekly_remaining_percent: Double?
         let current_weekly_status: Int?
 
@@ -111,26 +124,34 @@ public struct MiniMaxCollector: Collector {
         static let unlimitedStatus = 3
 
         var metrics: [Metric] {
-            [window(label: "5h window",
+            [
+                window(
+                    label: "5h window",
                     remaining: current_interval_remaining_percent, status: current_interval_status,
                     startMs: start_time, endMs: end_time),
-             window(label: "weekly",
+                window(
+                    label: "weekly",
                     remaining: current_weekly_remaining_percent, status: current_weekly_status,
-                    startMs: weekly_start_time, endMs: weekly_end_time)]
-                .compactMap { $0 }
+                    startMs: weekly_start_time, endMs: weekly_end_time),
+            ]
+            .compactMap { $0 }
         }
 
-        private func window(label: String, remaining: Double?, status: Int?,
-                            startMs: Double?, endMs: Double?) -> Metric? {
+        private func window(
+            label: String, remaining: Double?, status: Int?,
+            startMs: Double?, endMs: Double?
+        ) -> Metric? {
             guard let remaining else { return nil }
             if status == Self.unlimitedStatus {
                 return Metric(label: label, unit: .percent, unlimited: true)
             }
             let reset = dateFromEpochMillis(endMs)
-            let dur: TimeInterval? = (startMs != nil && endMs != nil)
+            let dur: TimeInterval? =
+                (startMs != nil && endMs != nil)
                 ? (endMs! - startMs!) / 1000.0 : nil
-            return Metric(label: label, percentUsed: 100 - remaining, unit: .percent,
-                          resetAt: reset, windowDuration: dur)
+            return Metric(
+                label: label, percentUsed: 100 - remaining, unit: .percent,
+                resetAt: reset, windowDuration: dur)
         }
     }
 }

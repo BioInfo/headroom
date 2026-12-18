@@ -1,8 +1,8 @@
+import AppKit
 import Foundation
+import HeadroomKit
 import Observation
 import WebKit
-import AppKit
-import HeadroomKit
 
 @MainActor
 @Observable
@@ -36,7 +36,7 @@ final class AppModel {
     var menuBarShowsPercent = true
     var menuBarStyle: GlyphStyle = .hat
     /// Whether to draw the peak-hours flame in the menu bar right now (opt-in + flame
-    /// sub-toggle + currently inside Claude's busy window). Recomputed with the glyph state.
+    /// sub-toggle + any enabled provider currently inside a published peak window). Recomputed with the glyph state.
     var menuBarFlame = false
 
     /// The fully-composited menu-bar label as ONE image (flame + every provider's hat + its
@@ -47,9 +47,12 @@ final class AppModel {
     var menuBarImage: NSImage = NSImage()
     var menuBarA11y: String = "Headroom usage"
 
-    /// Peak hours are active and the user opted in — drives the popover's Claude card
-    /// highlight. Computed live so it's current each time the popover opens.
-    var peakHoursActive: Bool { prefs.showPeakHours && PeakHours.isPeak() }
+    /// The provider's peak status when the user opted in and it is in a published peak
+    /// window now. Computed live so it's current each time the popover opens.
+    func peakStatus(for provider: String) -> PeakStatus? {
+        guard prefs.showPeakHours else { return nil }
+        return PeakSchedule.inPeak([provider], at: Date())[provider]
+    }
 
     /// Warm cache of each provider's token-history series (Claude, Codex) so the History
     /// window opens instantly instead of blocking on a local-log parse ("Reading local
@@ -109,7 +112,8 @@ final class AppModel {
                 for (id, pricingProvider) in SpendUsage.providers {
                     group.addTask {
                         let cache = SpendScanCache.load(provider: id)
-                        let (daily, updated) = id == "claude"
+                        let (daily, updated) =
+                            id == "claude"
                             ? await SpendUsage.claudeDaily(days: days, cache: cache)
                             : await SpendUsage.codexDaily(days: days, cache: cache)
                         updated.save(provider: id)
@@ -163,7 +167,8 @@ final class AppModel {
     /// stash that isn't the live account. Drives the collectors, Settings, and menu-bar.
     var discoveredClaudeIDs: [String] {
         let active = activeClaudeLabel
-        return claudeAccountLabels
+        return
+            claudeAccountLabels
             .filter { $0 != active }
             .map(ClaudeAccounts.providerID(forLabel:))
     }
@@ -195,7 +200,8 @@ final class AppModel {
     /// (frozen at last capture → token expires → the card shows last-known, dimmed).
     private func claudeCollector(id: String, label: String?, isActive: Bool) -> ClaudeCollector {
         // Base "Claude" while there's only one account; label each card once there are more.
-        let display: String = (isMultiAccountClaude && label != nil)
+        let display: String =
+            (isMultiAccountClaude && label != nil)
             ? "Claude · \(prefs.claudeAccountDisplayName(label!))" : "Claude"
         return ClaudeCollector(
             id: id, displayName: display,
@@ -216,6 +222,7 @@ final class AppModel {
             KimiCollector(),
             GrokCollector(),
             OpenCodeCollector(),
+            MistralCollector(),
         ]
         // One card per non-active stash, inserted right after the base Claude card.
         for (i, accID) in discoveredClaudeIDs.enumerated() {
@@ -260,10 +267,10 @@ final class AppModel {
                 await ClaudeAccounts.refreshStashIfNeeded(label)
             }.value
             switch r {
-            case .refreshed:      NSLog("[Headroom] stash '\(label)': refreshed")
-            case .notNeeded:      NSLog("[Headroom] stash '\(label)': token still valid")
-            case .signedOut:      NSLog("[Headroom] stash '\(label)': signed out (invalid_grant) — needs re-login")
-            case .failed(let w):  NSLog("[Headroom] stash '\(label)': deferred (\(w))")   // transient
+            case .refreshed: NSLog("[Headroom] stash '\(label)': refreshed")
+            case .notNeeded: NSLog("[Headroom] stash '\(label)': token still valid")
+            case .signedOut: NSLog("[Headroom] stash '\(label)': signed out (invalid_grant) — needs re-login")
+            case .failed(let w): NSLog("[Headroom] stash '\(label)': deferred (\(w))")  // transient
             }
         }
         signedOutClaudeLabels = ClaudeAccounts.signedOutLabels()
@@ -303,10 +310,10 @@ final class AppModel {
         guard isMultiAccountClaude else { return nil }
         if id == "claude" {
             guard let active = activeClaudeLabel else { return nil }
-            return (active, true)                       // the base card is the live account
+            return (active, true)  // the base card is the live account
         }
         if let label = ClaudeAccounts.label(forProviderID: id) {
-            return (label, false)                       // a stash card is never the live account
+            return (label, false)  // a stash card is never the live account
         }
         return nil
     }
@@ -329,13 +336,26 @@ final class AppModel {
         try? data.write(to: lastGoodDir.appendingPathComponent("\(u.id).json"), options: .atomic)
     }
 
+    /// Publish the flat meter file the factory reads; atomic so a reader never sees half of it.
+    private func writeMeter(now: Date, intervals: [String: TimeInterval]) {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Headroom", isDirectory: true)
+        let host = ProcessInfo.processInfo.hostName.split(separator: ".").first.map(String.init) ?? "host"
+        let doc = Meter.build(from: usages, now: now, host: host, pollIntervals: intervals)
+        guard let data = try? Meter.encode(doc) else { return }
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? data.write(to: dir.appendingPathComponent("meter.json"), options: .atomic)
+    }
+
     /// Load persisted last-good readings into memory before the first poll, so a just-launched
     /// or inactive meter falls back to last-known rather than an empty card.
     private func rehydrateLastGood() {
-        guard let files = try? FileManager.default.contentsOfDirectory(at: lastGoodDir, includingPropertiesForKeys: nil) else { return }
+        guard let files = try? FileManager.default.contentsOfDirectory(at: lastGoodDir, includingPropertiesForKeys: nil)
+        else { return }
         for f in files where f.pathExtension == "json" {
             if let data = try? Data(contentsOf: f),
-               let u = try? JSONDecoder().decode(ProviderUsage.self, from: data) {
+                let u = try? JSONDecoder().decode(ProviderUsage.self, from: data)
+            {
                 lastGood[u.id] = u
             }
         }
@@ -371,6 +391,9 @@ final class AppModel {
     /// When each provider was last polled — drives cadence-aware refresh (local providers
     /// every tick, remote ones at half the rate).
     @ObservationIgnored private var lastCollected: [String: Date] = [:]
+    /// When a provider that answered 429 may be polled again. A hold beats even `force`:
+    /// hammering a rate-limited provider on a manual or wake refresh is how you get banned.
+    @ObservationIgnored private var holdUntil: [String: Date] = [:]
     /// When the menu-bar popover was last opened, this launch only. In-memory, never
     /// persisted (resets each launch) — feeds `AdaptiveCadence` so polling stays fast while
     /// you're actively looking and coasts once you step away.
@@ -393,12 +416,12 @@ final class AppModel {
     func start() {
         guard refreshTask == nil else { return }
         notifier.requestAuthorizationIfNeeded()
-        updater.automaticallyChecksForUpdates = prefs.autoUpdate   // Sparkle's schedule mirrors the pref
-        recomputeMenuBar()   // re-seed the glyph state before the first refresh lands
+        updater.automaticallyChecksForUpdates = prefs.autoUpdate  // Sparkle's schedule mirrors the pref
+        recomputeMenuBar()  // re-seed the glyph state before the first refresh lands
         observeWake()
-        warmHistory()   // precompute the History window's data so it opens instantly
-        warmSpend()     // precompute the Spend panel (cold scan once, warm afterwards)
-        rehydrateLastGood()   // seed last-known so the first poll of an inactive account isn't a blank card
+        warmHistory()  // precompute the History window's data so it opens instantly
+        warmSpend()  // precompute the Spend panel (cold scan once, warm afterwards)
+        rehydrateLastGood()  // seed last-known so the first poll of an inactive account isn't a blank card
         refreshTask = Task { [weak self] in
             var first = true
             while !Task.isCancelled {
@@ -425,9 +448,11 @@ final class AppModel {
         }
         let pi = ProcessInfo.processInfo
         let thermal = pi.thermalState == .serious || pi.thermalState == .critical
-        let d = AdaptiveCadence.decide(.init(now: Date(), lastMenuOpenAt: lastMenuOpenAt,
-                                             lowPowerMode: pi.isLowPowerModeEnabled,
-                                             thermalConstrained: thermal))
+        let d = AdaptiveCadence.decide(
+            .init(
+                now: Date(), lastMenuOpenAt: lastMenuOpenAt,
+                lowPowerMode: pi.isLowPowerModeEnabled,
+                thermalConstrained: thermal))
         adaptiveDecision = d
         return d.delay
     }
@@ -445,15 +470,19 @@ final class AppModel {
     private func observeWake() {
         guard wakeObserver == nil else { return }
         wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor in
-                    guard let self, self.prefs.refreshOnWake else { return }
-                    await self.refreshIfStale()
-                }
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.prefs.refreshOnWake else { return }
+                await self.refreshIfStale()
             }
+        }
     }
 
-    func stop() { refreshTask?.cancel(); refreshTask = nil }
+    func stop() {
+        refreshTask?.cancel()
+        refreshTask = nil
+    }
 
     /// Refresh immediately if it's been at least a minute (debounce wake/menu-open/manual
     /// storms), unless one is already in flight — the running refresh will deliver fresh data
@@ -471,8 +500,8 @@ final class AppModel {
     func refresh(force: Bool = true, base: TimeInterval? = nil) async {
         isRefreshing = true
         defer { isRefreshing = false }
-        refreshClaudeAccountLabels()   // pick up accounts captured/removed outside the app (e.g. the CLI)
-        await refreshStashedClaudeTokens()   // a stash's token expires in hours; renew before we read it
+        refreshClaudeAccountLabels()  // pick up accounts captured/removed outside the app (e.g. the CLI)
+        await refreshStashedClaudeTokens()  // a stash's token expires in hours; renew before we read it
         let now = Date()
         // The per-provider due-check is measured against this base. The loop passes the
         // cycle's base (fixed or adaptive); non-loop callers (manual, wake, key/enable)
@@ -482,18 +511,20 @@ final class AppModel {
         let activeIDs = Set(active.map { $0.id })
         var collectedAny = false
         for c in active {
-            let due = force || {
-                guard let last = lastCollected[c.id] else { return true }   // never polled → due
-                return now.timeIntervalSince(last) >= c.cadence.interval(base: base) - 5
-            }()
+            let due = RateLimitBackoff.isDue(
+                lastCollected: lastCollected[c.id],
+                interval: c.cadence.interval(base: base),
+                holdUntil: holdUntil[c.id],
+                force: force, now: now)
             guard due else { continue }
             collectedAny = true
             do {
                 let fresh = try await c.collect()
+                holdUntil[c.id] = fresh.retryAfter  // nil clears a spent hold
                 if fresh.status == .ok, !fresh.metrics.isEmpty {
                     needsLoginStreak[c.id] = 0
-                    lastGood[c.id] = fresh          // remember good readings
-                    persistLastGood(fresh)          // survive relaunch → inactive meter shows last-known
+                    lastGood[c.id] = fresh  // remember good readings
+                    persistLastGood(fresh)  // survive relaunch → inactive meter shows last-known
                     current[c.id] = fresh
                 } else if fresh.status == .needsLogin {
                     // `.needsLogin` is TERMINAL, not a blip: a pasted token that expired (Kimi's
@@ -505,9 +536,9 @@ final class AppModel {
                     let streak = (needsLoginStreak[c.id] ?? 0) + 1
                     needsLoginStreak[c.id] = streak
                     if streak >= 2 || lastGood[c.id] == nil {
-                        current[c.id] = fresh       // show the login/paste UI
+                        current[c.id] = fresh  // show the login/paste UI
                     } else if var stale = lastGood[c.id] {
-                        stale.status = .stale       // first sighting — could still be a rotation blip
+                        stale.status = .stale  // first sighting — could still be a rotation blip
                         current[c.id] = stale
                     }
                 } else if fresh.status == .noPlan {
@@ -523,7 +554,7 @@ final class AppModel {
                     current[c.id] = stale
                 } else {
                     needsLoginStreak[c.id] = 0
-                    current[c.id] = fresh           // no prior good reading — show whatever we got
+                    current[c.id] = fresh  // no prior good reading — show whatever we got
                 }
             } catch {
                 // Network error thrown: same fallback.
@@ -540,26 +571,35 @@ final class AppModel {
         current = current.filter { activeIDs.contains($0.key) }
         lastCollected = lastCollected.filter { activeIDs.contains($0.key) }
         needsLoginStreak = needsLoginStreak.filter { activeIDs.contains($0.key) }
+        holdUntil = holdUntil.filter { activeIDs.contains($0.key) }
         usages = active.compactMap { current[$0.id] }
-        recomputeMenuBar()                   // keep the menu-bar glyph synced to fresh usages
-        refreshServiceHealth(now)            // check status pages (throttled, off the UI path)
-        guard collectedAny else { return }   // an empty tick (nothing due) changes nothing
+        writeMeter(
+            now: now,
+            intervals: active.reduce(into: [String: TimeInterval]()) { $0[$1.id] = $1.cadence.interval(base: base) })
+        recomputeMenuBar()  // keep the menu-bar glyph synced to fresh usages
+        refreshServiceHealth(now)  // check status pages (throttled, off the UI path)
+        guard collectedAny else { return }  // an empty tick (nothing due) changes nothing
         lastRefresh = now
-        UsageHistory.shared.record(usages)   // append today's reading for trend/heatmap
-        BurnSampler.shared.record(usages)    // append (t, fraction) burn samples for the burn-down chart
-        warmHistory()                         // keep the History window's cache fresh
-        warmSpend()                           // keep the Spend panel fresh (cheap on a warm cache)
-        notifier.evaluate(usages, thresholds: prefs.notifyThresholds, enabled: prefs.notify,
-                          sound: prefs.notifySound, onReset: prefs.notifyOnReset,
-                          onDeplete: prefs.notifyOnDeplete, onPace: prefs.notifyOnPace,
-                          snoozeUntil: prefs.snoozeUntil)
+        UsageHistory.shared.record(usages)  // append today's reading for trend/heatmap
+        BurnSampler.shared.record(usages)  // append (t, fraction) burn samples for the burn-down chart
+        warmHistory()  // keep the History window's cache fresh
+        warmSpend()  // keep the Spend panel fresh (cheap on a warm cache)
+        notifier.evaluate(
+            usages, thresholds: prefs.notifyThresholds, enabled: prefs.notify,
+            sound: prefs.notifySound, onReset: prefs.notifyOnReset,
+            onDeplete: prefs.notifyOnDeplete, onPace: prefs.notifyOnPace,
+            snoozeUntil: prefs.snoozeUntil)
     }
 
     /// Fetch provider service health from the public status pages, throttled to every 5 min
     /// (incidents move slowly). Off the main refresh path so a slow status page never delays
     /// the usage cards. Disabled → clears the map (offline/opted-out shows no dots).
     private func refreshServiceHealth(_ now: Date) {
-        guard prefs.checkProviderStatus else { serviceHealth = [:]; lastStatusCheck = nil; return }
+        guard prefs.checkProviderStatus else {
+            serviceHealth = [:]
+            lastStatusCheck = nil
+            return
+        }
         if let last = lastStatusCheck, now.timeIntervalSince(last) < 300 { return }
         let ids = collectors.map(\.id).filter { ProviderStatus.statusURL(for: $0) != nil }
         guard !ids.isEmpty else { return }
@@ -580,11 +620,12 @@ final class AppModel {
     /// provider uses local creds (Claude/Codex) or has no collector yet.
     func keyService(for id: String) -> String? {
         switch id {
-        case "zai":     ZaiCollector.keyService
+        case "zai": ZaiCollector.keyService
         case "minimax": MiniMaxCollector.keyService
-        case "kimi":    KimiCollector.keyService   // pasted coding-plan API key
+        case "kimi": KimiCollector.keyService  // pasted coding-plan API key
         case "opencode": OpenCodeCollector.keyService
-        default:        nil   // claude/codex use local creds
+        case "mistral": MistralCollector.keyService
+        default: nil  // claude/codex use local creds
         }
     }
 
@@ -654,8 +695,10 @@ final class AppModel {
     /// "you're nearly out of Claude — switch to GLM." Surfaces only when it's actionable:
     /// the tightest meter is genuinely hot and another live provider is meaningfully roomier.
     struct NextPick: Equatable {
-        let hotName: String;  let hotFraction: Double
-        let roomName: String; let roomFraction: Double
+        let hotName: String
+        let hotFraction: Double
+        let roomName: String
+        let roomFraction: Double
     }
     /// Tunables for the hint. Tightest must be at/above `hotThreshold`, and the roomy
     /// provider at least `minGap` lower, before we nudge.
@@ -666,11 +709,13 @@ final class AppModel {
             return (u.displayName, f)
         }
         guard perProvider.count >= 2,
-              let hot = perProvider.max(by: { $0.frac < $1.frac }), hot.frac >= 0.80,
-              let room = perProvider.filter({ $0.name != hot.name }).min(by: { $0.frac < $1.frac }),
-              room.frac <= hot.frac - 0.20 else { return nil }
-        return NextPick(hotName: hot.name, hotFraction: hot.frac,
-                        roomName: room.name, roomFraction: room.frac)
+            let hot = perProvider.max(by: { $0.frac < $1.frac }), hot.frac >= 0.80,
+            let room = perProvider.filter({ $0.name != hot.name }).min(by: { $0.frac < $1.frac }),
+            room.frac <= hot.frac - 0.20
+        else { return nil }
+        return NextPick(
+            hotName: hot.name, hotFraction: hot.frac,
+            roomName: room.name, roomFraction: room.frac)
     }
 
     /// Non-unlimited capped meters for a provider, in report order — the meters a user
@@ -686,11 +731,12 @@ final class AppModel {
     /// the worst meter regardless of what's pinned in the menu bar).
     private func menuBarFraction(forProvider id: String) -> (fraction: Double?, label: String?, resetAt: Date?) {
         if let pinned = prefs.pinnedMeters[id],
-           let m = pinnableMeters(forProvider: id).first(where: { $0.label == pinned }) {
+            let m = pinnableMeters(forProvider: id).first(where: { $0.label == pinned })
+        {
             return (m.fractionUsed, m.label, m.resetAt)
         }
         let m = tightestMetric(in: usages.filter { $0.id == id })
-        return (m?.fractionUsed, nil, m?.resetAt)   // tightest; label nil = "tightest meter"
+        return (m?.fractionUsed, nil, m?.resetAt)  // tightest; label nil = "tightest meter"
     }
 
     /// One entry per hat the menu bar should draw, in the user's chosen order. A single
@@ -699,7 +745,8 @@ final class AppModel {
     /// pinned meter's name when one resolved, else nil (tightest). `resetAt` is the
     /// resolved meter's reset, for the exhausted-countdown swap.
     struct GlyphItem: Identifiable {
-        let id: String; let fraction: Double?
+        let id: String
+        let fraction: Double?
         var meterLabel: String? = nil
         var resetAt: Date? = nil
     }
@@ -714,17 +761,21 @@ final class AppModel {
         case .mostUsed:
             // Auto-pick the hottest PROVIDER (not just the hottest meter) so the item carries
             // an identity — the monogram style then names who's burning, hands-free.
-            let hottest = usages
+            let hottest =
+                usages
                 .compactMap { u -> (id: String, m: Metric)? in
                     tightestMetric(in: [u]).map { (u.id, $0) }
                 }
                 .max { ($0.m.fractionUsed ?? 0) < ($1.m.fractionUsed ?? 0) }
             guard let hottest else { return [GlyphItem(id: "_tightest", fraction: nil)] }
-            return [GlyphItem(id: hottest.id, fraction: hottest.m.fractionUsed,
-                              resetAt: hottest.m.resetAt)]
+            return [
+                GlyphItem(
+                    id: hottest.id, fraction: hottest.m.fractionUsed,
+                    resetAt: hottest.m.resetAt)
+            ]
         case .providers(let ids):
             let live = ids.filter { prefs.isEnabled($0) }
-            let pick = live.isEmpty ? ids : live   // if none enabled, still show what was chosen
+            let pick = live.isEmpty ? ids : live  // if none enabled, still show what was chosen
             return pick.prefix(GlyphSource.maxProviders).map { id in
                 let r = menuBarFraction(forProvider: id)
                 return GlyphItem(id: id, fraction: r.fraction, meterLabel: r.label, resetAt: r.resetAt)
@@ -739,21 +790,36 @@ final class AppModel {
         menuBarItems = computeGlyphItems()
         menuBarStyle = prefs.glyphStyle
         if case .hatOnly = prefs.glyphSource { menuBarShowsPercent = false } else { menuBarShowsPercent = true }
-        menuBarFlame = prefs.showPeakHours && prefs.peakHoursFlame && PeakHours.isPeak()
+        menuBarFlame =
+            prefs.showPeakHours && prefs.peakHoursFlame
+            && !PeakSchedule.inPeak(collectors.map(\.id), at: Date()).isEmpty
         // Composite the whole label into one image so the MenuBarExtra reliably swaps it.
-        menuBarImage = MenuBarGlyph.compose(items: menuBarItems, showPercent: menuBarShowsPercent,
-                                            style: menuBarStyle, flame: menuBarFlame,
-                                            resetWhenExhausted: prefs.resetWhenExhausted,
-                                            showRemaining: prefs.menuBarShowsRemaining)
+        menuBarImage = MenuBarGlyph.compose(
+            items: menuBarItems, showPercent: menuBarShowsPercent,
+            style: menuBarStyle, flame: menuBarFlame,
+            resetWhenExhausted: prefs.resetWhenExhausted,
+            showRemaining: prefs.menuBarShowsRemaining)
         menuBarA11y = MenuBarGlyph.a11y(items: menuBarItems, showRemaining: prefs.menuBarShowsRemaining)
     }
 
     // MARK: glyph-pref setters (route through here so the menu bar recomputes live)
 
-    func setGlyphSource(_ source: GlyphSource) { prefs.glyphSource = source; recomputeMenuBar() }
-    func setGlyphStyle(_ style: GlyphStyle)    { prefs.glyphStyle = style; recomputeMenuBar() }
-    func setResetWhenExhausted(_ on: Bool)     { prefs.resetWhenExhausted = on; recomputeMenuBar() }
-    func setMenuBarShowsRemaining(_ on: Bool)  { prefs.menuBarShowsRemaining = on; recomputeMenuBar() }
+    func setGlyphSource(_ source: GlyphSource) {
+        prefs.glyphSource = source
+        recomputeMenuBar()
+    }
+    func setGlyphStyle(_ style: GlyphStyle) {
+        prefs.glyphStyle = style
+        recomputeMenuBar()
+    }
+    func setResetWhenExhausted(_ on: Bool) {
+        prefs.resetWhenExhausted = on
+        recomputeMenuBar()
+    }
+    func setMenuBarShowsRemaining(_ on: Bool) {
+        prefs.menuBarShowsRemaining = on
+        recomputeMenuBar()
+    }
     /// Pin a provider's menu-bar meter to `label`, or nil to clear (back to tightest).
     func setPinnedMeter(_ id: String, label: String?) {
         if let label { prefs.pinnedMeters[id] = label } else { prefs.pinnedMeters[id] = nil }

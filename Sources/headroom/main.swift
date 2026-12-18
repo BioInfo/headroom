@@ -20,7 +20,7 @@ func emit(_ usages: [ProviderUsage]) {
 /// Collectors that need no WKWebView run here: Claude + Codex read local creds/logs,
 /// MiniMax uses a local key, Kimi uses a pasted token (Bearer, no cookie). z.ai's key path
 /// would work headless too, but it keeps a webview fallback so it runs in Headroom.app.
-let headless: [any Collector] = [ClaudeCollector(), CodexCollector(), MiniMaxCollector(), KimiCollector(), GrokCollector(), OpenCodeCollector()]
+let headless: [any Collector] = [ClaudeCollector(), CodexCollector(), MiniMaxCollector(), KimiCollector(), GrokCollector(), OpenCodeCollector(), MistralCollector()]
 
 func runHeadlessCollectors() async -> [ProviderUsage] {
     var out: [ProviderUsage] = []
@@ -49,6 +49,10 @@ case "doctor":
     }
 case "usage", "--json":
     emit(await runHeadlessCollectors())
+case "meter":
+    let shortHost = ProcessInfo.processInfo.hostName.split(separator: ".").first.map(String.init) ?? "host"
+    let doc = Meter.build(from: await runHeadlessCollectors(), now: Date(), host: shortHost, pollIntervals: [:])
+    if let data = try? Meter.encode(doc), let s = String(data: data, encoding: .utf8) { print(s) }
 case "history":
     let days = Int(args.dropFirst().first ?? "14") ?? 14
     // Same per-file cache the app uses, so the CLI doesn't re-read the whole corpus either.
@@ -133,5 +137,5 @@ case "claude-accounts", "accounts":
         print("usage: headroom claude-accounts [list|status|reconcile|capture <label>|remove <label>]")
     }
 default:
-    print("usage: headroom [usage|doctor|history [days]|spend|claude-accounts …]")
+    print("usage: headroom [usage|doctor|history [days]|meter [--json]|spend|claude-accounts …]")
 }

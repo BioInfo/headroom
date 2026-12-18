@@ -37,23 +37,27 @@ public struct GrokCollector: Collector {
         let v = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".grok/version.json")
         guard let data = try? Data(contentsOf: v),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let version = obj["version"] as? String, !version.isEmpty else { return "1.0.0" }
+            let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            let version = obj["version"] as? String, !version.isEmpty
+        else { return "1.0.0" }
         return version
     }
 
-    public init(authPath: URL? = nil, clientVersion: String? = nil,
-                session: URLSession = .shared) {
-        self.authPath = authPath
+    public init(
+        authPath: URL? = nil, clientVersion: String? = nil,
+        session: URLSession = .shared
+    ) {
+        self.authPath =
+            authPath
             ?? FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent(".grok/auth.json")
+            .appendingPathComponent(".grok/auth.json")
         self.clientVersion = clientVersion ?? Self.detectClientVersion()
         self.session = session
     }
 
     public func collect() async throws -> ProviderUsage {
         guard let token = await Self.resolveValidToken(authPath), !token.isEmpty else {
-            return needsLogin()   // no token and no refresh path → run `grok` to authenticate.
+            return needsLogin()  // no token and no refresh path → run `grok` to authenticate.
         }
 
         var req = URLRequest(url: usageURL)
@@ -63,6 +67,14 @@ public struct GrokCollector: Collector {
 
         let (data, response) = try await session.data(for: req)
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if code == 429 {
+            var held = ProviderUsage(provider: id, displayName: displayName, status: .error)
+            held.retryAfter = RateLimitBackoff.until(
+                statusCode: code,
+                retryAfter: (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Retry-After"),
+                now: Date())
+            return held
+        }
         // 401/403 = token expired/insufficient; 402 = balance exhausted (capped, still
         // authed). Either way keep the last good reading rather than flashing an error.
         if code == 401 || code == 402 || code == 403 {
@@ -72,9 +84,10 @@ public struct GrokCollector: Collector {
             return ProviderUsage(provider: id, displayName: displayName, status: .error)
         }
         let resp = try JSONDecoder().decode(Response.self, from: data)
-        return ProviderUsage(provider: id, displayName: displayName,
-                             plan: resp.config?.subscriptionTier,
-                             metrics: resp.config?.metrics ?? [], status: .ok)
+        return ProviderUsage(
+            provider: id, displayName: displayName,
+            plan: resp.config?.subscriptionTier,
+            metrics: resp.config?.metrics ?? [], status: .ok)
     }
 
     // MARK: - auth.json + OIDC refresh
@@ -85,16 +98,26 @@ public struct GrokCollector: Collector {
     // ourselves from the refresh token (x.ai's standard OIDC endpoint) and write the result
     // back — x.ai ROTATES the refresh token, so persisting it keeps both us and the CLI working.
 
-    struct Entry { let key: String; let refreshToken: String?; let expiresAt: String?; let clientId: String? }
+    struct Entry {
+        let key: String
+        let refreshToken: String?
+        let expiresAt: String?
+        let clientId: String?
+    }
 
     /// The single provider entry (first one carrying a non-empty `key`) + its dict key.
     static func readEntry(_ path: URL) -> (dictKey: String, entry: Entry)? {
         guard let bytes = try? Data(contentsOf: path),
-              let obj = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any] else { return nil }
+            let obj = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any]
+        else { return nil }
         for (k, v) in obj {
             if let e = v as? [String: Any], let key = e["key"] as? String, !key.isEmpty {
-                return (k, Entry(key: key, refreshToken: e["refresh_token"] as? String,
-                                 expiresAt: e["expires_at"] as? String, clientId: e["oidc_client_id"] as? String))
+                return (
+                    k,
+                    Entry(
+                        key: key, refreshToken: e["refresh_token"] as? String,
+                        expiresAt: e["expires_at"] as? String, clientId: e["oidc_client_id"] as? String)
+                )
             }
         }
         return nil
@@ -106,48 +129,61 @@ public struct GrokCollector: Collector {
         guard let (dictKey, entry) = readEntry(path) else { return nil }
         if let exp = parseISO(entry.expiresAt), exp > Date().addingTimeInterval(120) { return entry.key }
         guard let rt = entry.refreshToken, let cid = entry.clientId,
-              let fresh = await refresh(refreshToken: rt, clientId: cid) else {
-            return entry.key   // no refresh path / refresh failed → try the stored key; a dead one 401s.
+            let fresh = await refresh(refreshToken: rt, clientId: cid)
+        else {
+            return entry.key  // no refresh path / refresh failed → try the stored key; a dead one 401s.
         }
         writeBack(path: path, dictKey: dictKey, fresh: fresh)
         return fresh.accessToken
     }
 
-    struct Fresh { let accessToken: String; let refreshToken: String?; let expiresIn: Double? }
+    struct Fresh {
+        let accessToken: String
+        let refreshToken: String?
+        let expiresIn: Double?
+    }
 
     /// POST the refresh grant to x.ai's OIDC token endpoint. nil on any failure.
     static func refresh(refreshToken: String, clientId: String) async -> Fresh? {
         func enc(_ s: String) -> String {
-            let allowed = CharacterSet(charactersIn:
-                "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+            let allowed = CharacterSet(
+                charactersIn:
+                    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
             return s.addingPercentEncoding(withAllowedCharacters: allowed) ?? s
         }
         var req = URLRequest(url: URL(string: "https://auth.x.ai/oauth2/token")!)
         req.httpMethod = "POST"
         req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         req.setValue("application/json", forHTTPHeaderField: "accept")
-        req.httpBody = Data("grant_type=refresh_token&refresh_token=\(enc(refreshToken))&client_id=\(enc(clientId))".utf8)
+        req.httpBody = Data(
+            "grant_type=refresh_token&refresh_token=\(enc(refreshToken))&client_id=\(enc(clientId))".utf8)
         guard let (data, resp) = try? await URLSession.shared.data(for: req),
-              (resp as? HTTPURLResponse)?.statusCode == 200,
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let at = obj["access_token"] as? String else { return nil }
-        return Fresh(accessToken: at, refreshToken: obj["refresh_token"] as? String,
-                     expiresIn: obj["expires_in"] as? Double)
+            (resp as? HTTPURLResponse)?.statusCode == 200,
+            let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            let at = obj["access_token"] as? String
+        else { return nil }
+        return Fresh(
+            accessToken: at, refreshToken: obj["refresh_token"] as? String,
+            expiresIn: obj["expires_in"] as? Double)
     }
 
     /// Persist the refreshed token back into auth.json, preserving every other field. Best-effort.
     static func writeBack(path: URL, dictKey: String, fresh: Fresh) {
         guard let bytes = try? Data(contentsOf: path),
-              var obj = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any],
-              var entry = obj[dictKey] as? [String: Any] else { return }
+            var obj = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any],
+            var entry = obj[dictKey] as? [String: Any]
+        else { return }
         entry["key"] = fresh.accessToken
         if let rt = fresh.refreshToken { entry["refresh_token"] = rt }
         if let ein = fresh.expiresIn {
-            let fmt = ISO8601DateFormatter(); fmt.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            let fmt = ISO8601DateFormatter()
+            fmt.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
             entry["expires_at"] = fmt.string(from: Date().addingTimeInterval(ein))
         }
         obj[dictKey] = entry
-        guard let out = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys]) else { return }
+        guard let out = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys]) else {
+            return
+        }
         try? out.write(to: path, options: .atomic)
     }
 
@@ -159,38 +195,46 @@ public struct GrokCollector: Collector {
     struct Val: Decodable { let val: Double? }
 
     struct Config: Decodable {
-        let creditUsagePercent: Double?      // weekly view (pre-1.0.0, or when present)
-        let currentPeriod: Period?           // weekly view
-        let subscriptionTier: String?        // present in some responses; used as plan label
-        let monthlyLimit: Val?               // default (monthly) view: total monthly credits
-        let used: Val?                       // default (monthly) view: credits used this cycle
-        let billingPeriodStart: String?      // default (monthly) view: ISO start
-        let billingPeriodEnd: String?        // default (monthly) view: ISO end (reset time)
+        let creditUsagePercent: Double?  // weekly view (pre-1.0.0, or when present)
+        let currentPeriod: Period?  // weekly view
+        let subscriptionTier: String?  // present in some responses; used as plan label
+        let monthlyLimit: Val?  // default (monthly) view: total monthly credits
+        let used: Val?  // default (monthly) view: credits used this cycle
+        let billingPeriodStart: String?  // default (monthly) view: ISO start
+        let billingPeriodEnd: String?  // default (monthly) view: ISO end (reset time)
 
         /// The usage meter. Prefers `creditUsagePercent` (the old weekly shape, still decoded
         /// for backward compat); falls back to computing `used / monthlyLimit * 100` from the
         /// monthly view. Returns `[]` only when neither is available.
         var metrics: [Metric] {
             if let pct = creditUsagePercent {
-                return [Metric(label: currentPeriod?.label ?? "Weekly",
-                               percentUsed: pct, unit: .percent,
-                               resetAt: currentPeriod?.resetAt,
-                               windowDuration: currentPeriod?.duration)]
+                return [
+                    Metric(
+                        label: currentPeriod?.label ?? "Weekly",
+                        percentUsed: pct, unit: .percent,
+                        resetAt: currentPeriod?.resetAt,
+                        windowDuration: currentPeriod?.duration)
+                ]
             }
             guard let limit = monthlyLimit?.val, limit > 0,
-                  let usedVal = used?.val else { return [] }
+                let usedVal = used?.val
+            else { return [] }
             let pct = usedVal / limit * 100
-            return [Metric(label: "Monthly",
-                           used: usedVal, limit: limit,
-                           percentUsed: pct, unit: .percent,
-                           resetAt: GrokCollector.parseISO(billingPeriodEnd),
-                           windowDuration: monthlyWindowDuration)]
+            return [
+                Metric(
+                    label: "Monthly",
+                    used: usedVal, limit: limit,
+                    percentUsed: pct, unit: .percent,
+                    resetAt: GrokCollector.parseISO(billingPeriodEnd),
+                    windowDuration: monthlyWindowDuration)
+            ]
         }
 
         /// Monthly window length from billingPeriodStart → billingPeriodEnd (≈2592000 for 30d).
         var monthlyWindowDuration: TimeInterval? {
             guard let s = GrokCollector.parseISO(billingPeriodStart),
-                  let e = GrokCollector.parseISO(billingPeriodEnd), e > s else { return nil }
+                let e = GrokCollector.parseISO(billingPeriodEnd), e > s
+            else { return nil }
             return e.timeIntervalSince(s)
         }
     }
@@ -203,17 +247,18 @@ public struct GrokCollector: Collector {
         /// The window's name from its period type.
         var label: String {
             switch type {
-            case "USAGE_PERIOD_TYPE_WEEKLY":  return "Weekly"
+            case "USAGE_PERIOD_TYPE_WEEKLY": return "Weekly"
             case "USAGE_PERIOD_TYPE_MONTHLY": return "Monthly"
-            case "USAGE_PERIOD_TYPE_DAILY":   return "Daily"
-            default:                          return "Usage period"
+            case "USAGE_PERIOD_TYPE_DAILY": return "Daily"
+            default: return "Usage period"
             }
         }
         var resetAt: Date? { GrokCollector.parseISO(end) }
         /// Window length start→end (≈604800 for weekly) — drives even-burn pace projection.
         var duration: TimeInterval? {
             guard let s = GrokCollector.parseISO(start),
-                  let e = GrokCollector.parseISO(end), e > s else { return nil }
+                let e = GrokCollector.parseISO(end), e > s
+            else { return nil }
             return e.timeIntervalSince(s)
         }
     }

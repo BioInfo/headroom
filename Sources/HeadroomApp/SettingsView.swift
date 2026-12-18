@@ -487,7 +487,7 @@ private struct GeneralTab: View {
                     Toggle("Show flame in menu bar", isOn: $prefs.peakHoursFlame)
                         .padding(.leading, 18)
                 }
-                Text("Warms the Claude card (and adds a flame) during its busy window — \(PeakHours.windowLabel). The window is an inferred heuristic, not a published Anthropic cap, so it's off by default.")
+                Text("Warms a provider's card and adds a flame while its published peak window is open. GLM (z.ai): weekdays 2 PM to 6 PM Singapore time. OpenCode Go: its DeepSeek models on weekday UTC mornings. Claude Code has had no peak window since May 2026. Off by default.")
                     .font(.caption).foregroundStyle(skin.faint)
             }
             Section {

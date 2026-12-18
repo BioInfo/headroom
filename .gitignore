@@ -20,3 +20,13 @@ DerivedData/
 # built app bundle + release archives (artifacts; the .zip ships as a GitHub release asset)
 Headroom.app/
 Headroom-*.zip
+
+# Factory (shared software factory, ~/apps/factory)
+.claude/worktrees/
+.claude/state/
+.claude/continuity/
+.claude/HANDOFFS.md
+.claude/HANDOFFS.md.lock
+
+# app install backups
+_backup-*.app/

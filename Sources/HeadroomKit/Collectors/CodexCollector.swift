@@ -27,27 +27,37 @@ public struct CodexCollector: Collector {
     private let session: URLSession
 
     public init(authPath: URL? = nil, session: URLSession = .shared) {
-        self.authPath = authPath
+        self.authPath =
+            authPath
             ?? FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent(".codex/auth.json")
+            .appendingPathComponent(".codex/auth.json")
         self.session = session
     }
 
     public func collect() async throws -> ProviderUsage {
         guard let auth = Self.readAuth(authPath), let token = auth.accessToken,
-              !token.isEmpty else {
-            return needsLogin()   // not logged in → run `codex` (or the app) to sign in.
+            !token.isEmpty
+        else {
+            return needsLogin()  // not logged in → run `codex` (or the app) to sign in.
         }
 
         var req = URLRequest(url: usageURL)
         req.setValue("Bearer \(token)", forHTTPHeaderField: "authorization")
         req.setValue("application/json", forHTTPHeaderField: "accept")
-        if let acc = auth.accountId {   // optional, accepted; Bearer alone also works.
+        if let acc = auth.accountId {  // optional, accepted; Bearer alone also works.
             req.setValue(acc, forHTTPHeaderField: "chatgpt-account-id")
         }
 
         let (data, response) = try await session.data(for: req)
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if code == 429 {
+            var held = ProviderUsage(provider: id, displayName: displayName, status: .error)
+            held.retryAfter = RateLimitBackoff.until(
+                statusCode: code,
+                retryAfter: (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Retry-After"),
+                now: Date())
+            return held
+        }
         if code == 401 || code == 403 {
             return ProviderUsage(provider: id, displayName: displayName, status: .stale)
         }
@@ -55,20 +65,26 @@ public struct CodexCollector: Collector {
             return ProviderUsage(provider: id, displayName: displayName, status: .error)
         }
         let resp = try JSONDecoder().decode(Response.self, from: data)
-        return ProviderUsage(provider: id, displayName: displayName,
-                             plan: resp.plan_type, metrics: resp.metrics, status: .ok)
+        return ProviderUsage(
+            provider: id, displayName: displayName,
+            plan: resp.plan_type, metrics: resp.metrics, status: .ok)
     }
 
     // MARK: - auth.json
 
-    struct Auth { let accessToken: String?; let accountId: String? }
+    struct Auth {
+        let accessToken: String?
+        let accountId: String?
+    }
 
     static func readAuth(_ path: URL) -> Auth? {
         guard let bytes = try? Data(contentsOf: path),
-              let obj = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any],
-              let tokens = obj["tokens"] as? [String: Any] else { return nil }
-        return Auth(accessToken: tokens["access_token"] as? String,
-                    accountId: tokens["account_id"] as? String)
+            let obj = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any],
+            let tokens = obj["tokens"] as? [String: Any]
+        else { return nil }
+        return Auth(
+            accessToken: tokens["access_token"] as? String,
+            accountId: tokens["account_id"] as? String)
     }
 
     // MARK: - response shape (chatgpt.com/backend-api/wham/usage)
@@ -91,25 +107,26 @@ public struct CodexCollector: Collector {
     }
     struct Window: Decodable {
         let used_percent: Double?
-        let reset_at: Double?              // epoch seconds
-        let reset_after_seconds: Double?   // relative fallback
+        let reset_at: Double?  // epoch seconds
+        let reset_after_seconds: Double?  // relative fallback
         let limit_window_seconds: Double?  // window length (primary ≈ 18000, secondary ≈ 604800)
 
         func metric() -> Metric? {
             guard let used_percent else { return nil }
-            return Metric(label: Self.label(forWindowSeconds: limit_window_seconds),
-                          percentUsed: used_percent, unit: .percent,
-                          resetAt: resetDate, windowDuration: limit_window_seconds)
+            return Metric(
+                label: Self.label(forWindowSeconds: limit_window_seconds),
+                percentUsed: used_percent, unit: .percent,
+                resetAt: resetDate, windowDuration: limit_window_seconds)
         }
         /// Name the window from its length, so it reads right whichever slot the server puts
         /// it in (18000 = 5h, 604800 = weekly; else a sensible h/d fallback).
         static func label(forWindowSeconds s: Double?) -> String {
             switch s {
-            case 18000:  return "5h window"
+            case 18000: return "5h window"
             case 604800: return "Weekly"
             case .some(let v) where v >= 86400: return "\(Int(v / 86400))d window"
             case .some(let v): return "\(Int(v / 3600))h window"
-            case .none:  return "Usage"
+            case .none: return "Usage"
             }
         }
         private var resetDate: Date? {

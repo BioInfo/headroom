@@ -31,20 +31,23 @@ public struct ClaudeCollector: Collector {
     private let session: URLSession
     /// Off by default: Extra usage is a $ credit pool, not subscription headroom, and
     /// (as the highest reading) it hijacks the menu-bar glyph. Surfaced only when the
-    /// user opts in via Settings. See docs/ROADMAP Phase 5.
+    /// user opts in via Settings.
     private let includeExtraUsage: Bool
 
-    public init(id: String = "claude",
-                displayName: String = "Claude",
-                credentialsPath: URL? = nil,
-                keychainService: String = "Claude Code-credentials",
-                includeExtraUsage: Bool = false,
-                session: URLSession = .shared) {
+    public init(
+        id: String = "claude",
+        displayName: String = "Claude",
+        credentialsPath: URL? = nil,
+        keychainService: String = "Claude Code-credentials",
+        includeExtraUsage: Bool = false,
+        session: URLSession = .shared
+    ) {
         self.id = id
         self.displayName = displayName
-        self.credentialsPath = credentialsPath
+        self.credentialsPath =
+            credentialsPath
             ?? FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent(".claude/.credentials.json")
+            .appendingPathComponent(".claude/.credentials.json")
         self.keychainService = keychainService
         self.includeExtraUsage = includeExtraUsage
         self.session = session
@@ -52,8 +55,9 @@ public struct ClaudeCollector: Collector {
 
     public func collect() async throws -> ProviderUsage {
         guard let creds = readCreds(),
-              let token = creds.accessToken, !token.isEmpty else {
-            return needsLogin()   // CLI not logged in → run `claude` to authenticate.
+            let token = creds.accessToken, !token.isEmpty
+        else {
+            return needsLogin()  // CLI not logged in → run `claude` to authenticate.
         }
 
         var req = URLRequest(url: usageURL)
@@ -62,21 +66,34 @@ public struct ClaudeCollector: Collector {
 
         let (data, response) = try await session.data(for: req)
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if code == 429 {
+            var held = ProviderUsage(
+                provider: id, displayName: displayName,
+                plan: creds.subscriptionType, status: .error)
+            held.retryAfter = RateLimitBackoff.until(
+                statusCode: code,
+                retryAfter: (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Retry-After"),
+                now: Date())
+            return held
+        }
         if code == 401 || code == 403 {
             // Token expired/insufficient; the CLI refreshes on next use.
-            return ProviderUsage(provider: id, displayName: displayName,
-                                 plan: creds.subscriptionType, status: .stale)
+            return ProviderUsage(
+                provider: id, displayName: displayName,
+                plan: creds.subscriptionType, status: .stale)
         }
         guard code == 200 else {
-            return ProviderUsage(provider: id, displayName: displayName,
-                                 plan: creds.subscriptionType, status: .error)
+            return ProviderUsage(
+                provider: id, displayName: displayName,
+                plan: creds.subscriptionType, status: .error)
         }
         let usage = try JSONDecoder().decode(Usage.self, from: data)
         var metrics = usage.metrics
         if includeExtraUsage, let extra = usage.extraUsageMetric { metrics.append(extra) }
-        return ProviderUsage(provider: id, displayName: displayName,
-                             plan: creds.subscriptionType,
-                             metrics: metrics, status: .ok)
+        return ProviderUsage(
+            provider: id, displayName: displayName,
+            plan: creds.subscriptionType,
+            metrics: metrics, status: .ok)
     }
 
     // MARK: - credentials (expiry-aware: file fast-path, Keychain fallback)
@@ -104,7 +121,7 @@ public struct ClaudeCollector: Collector {
     /// token is valid / expires later.
     func readCreds() -> Creds? {
         let file = Self.credsFromFile(credentialsPath)
-        if let file, file.isUsable() { return file }          // fast path, no Keychain touch
+        if let file, file.isUsable() { return file }  // fast path, no Keychain touch
         let keychain = Self.credsFromKeychain(service: keychainService)
         return Self.fresher(file, keychain)
     }
@@ -149,24 +166,25 @@ public struct ClaudeCollector: Collector {
     /// No-op off macOS.
     static func credsFromKeychain(service: String) -> Creds? {
         #if os(macOS)
-        // Gate on partition membership FIRST (ACL metadata, never prompts). If our team isn't
-        // in the item's partition list we are evicted, and even a no-UI SecItemCopyMatching on
-        // the SECRET triggers the un-suppressible XARA prompt — so we must not attempt it. Skip
-        // to nil (card shows last-good) and self-heal once our team is back in the list. (1.6.5)
-        // When our team IS pinned, the in-process no-UI read is the fast path (no subprocess).
-        if ClaudePartition.admitsSelf(service: service),
-           case .found(let s) = KeychainRead.noUI(service: service) {
+            // Gate on partition membership FIRST (ACL metadata, never prompts). If our team isn't
+            // in the item's partition list we are evicted, and even a no-UI SecItemCopyMatching on
+            // the SECRET triggers the un-suppressible XARA prompt — so we must not attempt it. Skip
+            // to nil (card shows last-good) and self-heal once our team is back in the list. (1.6.5)
+            // When our team IS pinned, the in-process no-UI read is the fast path (no subprocess).
+            if ClaudePartition.admitsSelf(service: service),
+                case .found(let s) = KeychainRead.noUI(service: service)
+            {
+                return creds(fromJSON: Data(s.utf8))
+            }
+            // Otherwise we're evicted — the steady state, because every Claude Code token refresh
+            // resets this item's partition list to `["apple-tool:"]`. Read via `/usr/bin/security`,
+            // which that entry admits permanently and which therefore cannot prompt. Gated on the
+            // same ACL metadata, so a card that can't be read silently stays on last-good. (1.6.6)
+            guard ClaudePartition.admitsSecurityTool(service: service) else { return nil }
+            guard let s = KeychainRead.viaSecurityTool(service: service) else { return nil }
             return creds(fromJSON: Data(s.utf8))
-        }
-        // Otherwise we're evicted — the steady state, because every Claude Code token refresh
-        // resets this item's partition list to `["apple-tool:"]`. Read via `/usr/bin/security`,
-        // which that entry admits permanently and which therefore cannot prompt. Gated on the
-        // same ACL metadata, so a card that can't be read silently stays on last-good. (1.6.6)
-        guard ClaudePartition.admitsSecurityTool(service: service) else { return nil }
-        guard let s = KeychainRead.viaSecurityTool(service: service) else { return nil }
-        return creds(fromJSON: Data(s.utf8))
         #else
-        return nil
+            return nil
         #endif
     }
 
@@ -174,11 +192,13 @@ public struct ClaudeCollector: Collector {
     /// `expiresAt` is epoch milliseconds; we keep it so an expired token can't shadow a live one.
     static func creds(fromJSON bytes: Data) -> Creds? {
         guard let obj = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any],
-              let oauth = obj["claudeAiOauth"] as? [String: Any] else { return nil }
+            let oauth = obj["claudeAiOauth"] as? [String: Any]
+        else { return nil }
         let expiresAt = (oauth["expiresAt"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) }
-        return Creds(accessToken: oauth["accessToken"] as? String,
-                     subscriptionType: oauth["subscriptionType"] as? String,
-                     expiresAt: expiresAt)
+        return Creds(
+            accessToken: oauth["accessToken"] as? String,
+            subscriptionType: oauth["subscriptionType"] as? String,
+            expiresAt: expiresAt)
     }
 
     // MARK: - response shape (only the windows we render; unknown null siblings ignored)
@@ -218,17 +238,20 @@ public struct ClaudeCollector: Collector {
                     let reset = ClaudeCollector.parseISO(l.resets_at)
                     switch l.kind {
                     case "session":
-                        return Metric(label: "5h window", percentUsed: pct, unit: .percent,
-                                      resetAt: reset, windowDuration: 5 * 3600)
+                        return Metric(
+                            label: "5h window", percentUsed: pct, unit: .percent,
+                            resetAt: reset, windowDuration: 5 * 3600)
                     case "weekly_all":
-                        return Metric(label: "Weekly", percentUsed: pct, unit: .percent,
-                                      resetAt: reset, windowDuration: week)
+                        return Metric(
+                            label: "Weekly", percentUsed: pct, unit: .percent,
+                            resetAt: reset, windowDuration: week)
                     case "weekly_scoped":
                         let model = l.scope?.model?.display_name ?? "model"
-                        return Metric(label: "Weekly (\(model))", percentUsed: pct, unit: .percent,
-                                      resetAt: reset, windowDuration: week)
+                        return Metric(
+                            label: "Weekly (\(model))", percentUsed: pct, unit: .percent,
+                            resetAt: reset, windowDuration: week)
                     default:
-                        return nil   // unknown kind — don't render a mystery meter
+                        return nil  // unknown kind — don't render a mystery meter
                     }
                 }
         }
@@ -238,9 +261,9 @@ public struct ClaudeCollector: Collector {
         private var flatMetrics: [Metric] {
             let week: TimeInterval = 7 * 86400
             var m: [Metric] = []
-            if let w = five_hour      { m.append(w.metric(label: "5h window", window: 5 * 3600)) }
-            if let w = seven_day      { m.append(w.metric(label: "Weekly", window: week)) }
-            if let w = seven_day_opus   { m.append(w.metric(label: "Weekly (Opus)", window: week)) }
+            if let w = five_hour { m.append(w.metric(label: "5h window", window: 5 * 3600)) }
+            if let w = seven_day { m.append(w.metric(label: "Weekly", window: week)) }
+            if let w = seven_day_opus { m.append(w.metric(label: "Weekly (Opus)", window: week)) }
             if let w = seven_day_sonnet { m.append(w.metric(label: "Weekly (Sonnet)", window: week)) }
             return m
         }
@@ -249,8 +272,9 @@ public struct ClaudeCollector: Collector {
         /// a $ pool, not subscription headroom). nil unless enabled with a utilization.
         var extraUsageMetric: Metric? {
             guard let e = extra_usage, e.is_enabled == true, let pct = e.utilization else { return nil }
-            return Metric(label: "Extra usage", used: e.used_credits,
-                          limit: e.monthly_limit, percentUsed: pct, unit: .usd)
+            return Metric(
+                label: "Extra usage", used: e.used_credits,
+                limit: e.monthly_limit, percentUsed: pct, unit: .usd)
         }
     }
 
@@ -258,8 +282,9 @@ public struct ClaudeCollector: Collector {
         let utilization: Double?
         let resets_at: String?
         func metric(label: String, window: TimeInterval) -> Metric {
-            Metric(label: label, percentUsed: utilization, unit: .percent,
-                   resetAt: ClaudeCollector.parseISO(resets_at), windowDuration: window)
+            Metric(
+                label: label, percentUsed: utilization, unit: .percent,
+                resetAt: ClaudeCollector.parseISO(resets_at), windowDuration: window)
         }
     }
 

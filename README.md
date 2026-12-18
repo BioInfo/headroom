@@ -4,7 +4,7 @@ A native macOS menu-bar app that shows how much you have left on each of your AI
 
 ![Headroom in the menu bar](assets/menubar.png)
 
-Claude, Codex, Grok, GLM (z.ai), MiniMax, Kimi, and OpenCode Go each have a usage dashboard on their site. Headroom reads each one's usage meter and puts what you have left, plus reset countdowns, in your menu bar.
+Claude, Codex, Grok, GLM (z.ai), MiniMax, Kimi, OpenCode Go, and Mistral each have a usage dashboard on their site. Headroom reads each one's usage meter and puts what you have left, plus reset countdowns, in your menu bar.
 
 ![The popover, light and dark](assets/popover.png)
 
@@ -23,6 +23,7 @@ All providers are optional and toggle on/off in Settings. The defaults need litt
 | **Kimi** | Coding-plan quota (5h + plan window) | Paste your coding-plan key once. |
 | **Grok** | SuperGrok / Grok Build weekly credit allowance | None. Reads the Grok CLI's local token. |
 | **OpenCode Go** | Go plan limits (5h + weekly + monthly) | Paste your OpenCode API key once. |
+| **Mistral** | Included API and Vibe credit for the billing period | Paste a Mistral org-admin API key once. |
 
 Don't see a tool you pay for? **[Request a provider](https://github.com/BioInfo/headroom/issues/new?template=provider-request.yml).**
 
@@ -89,7 +90,7 @@ One SwiftPM package, three targets:
 - `headroom`: the CLI (`usage`, `doctor`). The engine, runnable on its own.
 - `Headroom.app`: the SwiftUI `MenuBarExtra` that polls HeadroomKit and renders the gauges.
 
-Each provider is one collector conforming to `Collector`, normalizing into a shared `ProviderUsage` schema. To add one, see [`docs/PROVIDERS.md`](docs/PROVIDERS.md) for the per-provider capture format and [`docs/PLAN.md`](docs/PLAN.md) for the design.
+Each provider is one collector conforming to `Collector`, normalizing into a shared `ProviderUsage` schema. To add one, see [`docs/PROVIDERS.md`](docs/PROVIDERS.md) for the per-provider capture format.
 
 ## License
 

@@ -15,7 +15,7 @@ import Foundation
 ///
 /// The tier shape (recency bands under a constrained override) is borrowed from
 /// steipete/CodexBar's `AdaptiveRefreshPolicy` (MIT) — the idea and the band table, our own
-/// implementation. See the borrowed-with-pride ledger in docs/ROADMAP.md.
+/// implementation.
 public enum AdaptiveCadence {
     /// Why a delay was chosen — a stable, loggable label. Never carries usage/account data.
     public enum Reason: String, Sendable, Equatable, CaseIterable {

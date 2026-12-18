@@ -5,6 +5,19 @@ All notable changes to Headroom are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+## [1.7.0] - 2026-12-18
+
+### Added
+- **Mistral card.** Paste a Mistral API key from an org admin in Settings → Providers and Headroom shows the plan's monthly API credit and Vibe credit, with the reset date. Prepaid promo credit has no API, so it isn't shown.
+- **A meter file other tools can read.** After every refresh Headroom writes `~/Library/Application Support/Headroom/meter.json`: one row per plan window with how much is used, when it resets, whether you're on pace, and which plan to use next. `headroom meter` prints the same thing. The format is documented in `docs/DATA.md`.
+- **Peak hours come from each provider's own schedule.** The flame on a card now shows only when that provider's peak pricing is on (z.ai weekday afternoons in Singapore, OpenCode's DeepSeek models in two weekday windows). Claude has had no peak hours since May, so it no longer shows one. The flame is gone from the menu bar.
+
+### Changed
+- **A provider that says "too many requests" gets left alone.** Headroom waits until the time the provider gives in its Retry-After header, between 1 minute and 6 hours, or 15 minutes when it gives none. Refresh doesn't override the wait. The card keeps the last good reading, marked stale, so you still see your last usage.
+- Kimi's plan window now follows Kimi's own 7-day limit.
+
 ## [1.6.10] - 2026-12-02
 
 ### Fixed
